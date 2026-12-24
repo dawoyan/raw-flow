@@ -24,10 +24,10 @@ data class ProtectedRegion(val left: Float, val top: Float, val right: Float, va
 
 /** Bounded-memory reads from the upright image, handling all eight EXIF orientations. */
 internal class UprightJpeg(path: String) : java.io.Closeable {
+    private val orientation = ExifInterface(path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
     private val decoder = BitmapRegionDecoder.newInstance(path, false)
     private val rawWidth = decoder.width
     private val rawHeight = decoder.height
-    private val orientation = ExifInterface(path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
     private val rotated = orientation in 5..8
     val width = if (rotated) rawHeight else rawWidth
     val height = if (rotated) rawWidth else rawHeight
@@ -51,9 +51,15 @@ internal class UprightJpeg(path: String) : java.io.Closeable {
         val right = min(width, x + dx + w); val bottom = min(height, y + dy + h)
         if (right <= left || bottom <= top) return result
         val corners = listOf(left to top, right - 1 to top, left to bottom - 1, right - 1 to bottom - 1)
-        val minX = corners.minOf { rawX(it.first, it.second) }; val minY = corners.minOf { rawY(it.first, it.second) }
-        val maxX = corners.maxOf { rawX(it.first, it.second) }; val maxY = corners.maxOf { rawY(it.first, it.second) }
-        val rect = Rect(minX, minY, maxX + 1, maxY + 1)
+        val cropMinX = corners.minOf { rawX(it.first, it.second) }; val cropMinY = corners.minOf { rawY(it.first, it.second) }
+        val cropMaxX = corners.maxOf { rawX(it.first, it.second) }; val cropMaxY = corners.maxOf { rawY(it.first, it.second) }
+        // JPEG chroma interpolation needs neighboring MCU blocks. Decode extra context
+        // and align the region to 16-pixel boundaries, then take only the requested tile.
+        val minX = ((cropMinX - 32).coerceAtLeast(0) / 16) * 16
+        val minY = ((cropMinY - 32).coerceAtLeast(0) / 16) * 16
+        val maxX = min(rawWidth, ((cropMaxX + 1 + 32 + 15) / 16) * 16)
+        val maxY = min(rawHeight, ((cropMaxY + 1 + 32 + 15) / 16) * 16)
+        val rect = Rect(minX, minY, maxX, maxY)
         val region = decoder.decodeRegion(rect, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 })
             ?: error("Could not decode JPEG region")
         try {
@@ -70,9 +76,42 @@ internal class UprightJpeg(path: String) : java.io.Closeable {
     override fun close() { decoder.recycle() }
 }
 
+/** Refine the preview alignment on separate full-resolution patches to avoid a coarse-pixel offset. */
+internal fun refineStackOffset(reference: UprightJpeg, other: UprightJpeg, approximateX: Int, approximateY: Int): Pair<Int, Int>? {
+    val margin = max(kotlin.math.abs(approximateX), kotlin.math.abs(approximateY)) + 16
+    val side = min(256, min(reference.width - 2 * margin, reference.height - 2 * margin))
+    if (side < 48) return null
+    val rangeX = reference.width - side - 2 * margin
+    val rangeY = reference.height - side - 2 * margin
+    if (rangeX < 0 || rangeY < 0) return null
+    val positions = listOf(.15f to .15f, .85f to .15f, .5f to .5f, .15f to .85f, .85f to .85f)
+    val matches = mutableListOf<StackAlignment>()
+    fun gray(colors: IntArray) = FloatArray(colors.size) { i ->
+        val c = colors[i]
+        (.2126f * (c ushr 16 and 255) + .7152f * (c ushr 8 and 255) + .0722f * (c and 255)) / 255f
+    }
+    for ((fx, fy) in positions) {
+        val x = margin + (rangeX * fx).roundToInt(); val y = margin + (rangeY * fy).roundToInt()
+        val before = reference.tile(x, y, side, side)
+        val candidate = other.tile(x, y, side, side, approximateX, approximateY)
+        val match = alignStackFrames(gray(before), gray(candidate), side, side, maxShift = 12, stride = 4)
+        if (match != null && match.score >= .55) matches += match
+    }
+    if (matches.isEmpty()) return null
+    val xs = matches.map { it.dx }.sorted(); val ys = matches.map { it.dy }.sorted()
+    val medianX = xs[xs.size / 2]; val medianY = ys[ys.size / 2]
+    if (matches.size > 1 && matches.count { kotlin.math.abs(it.dx - medianX) <= 2 && kotlin.math.abs(it.dy - medianY) <= 2 } * 2 < matches.size) return null
+    return approximateX + medianX to approximateY + medianY
+}
+
 private data class StackPreview(val width: Int, val height: Int, val pixels: IntArray, val gray: FloatArray)
 private fun preview(path: String): StackPreview {
-    val bitmap = boundedBitmap(ImageDecoder.createSource(File(path)), 320)
+    val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(File(path))) { decoder, info, _ ->
+        require(info.colorSpace?.isSrgb != false) { "Wide-color photo stacks are not supported yet" }
+        val (w, h) = targetDimensions(info.size.width, info.size.height, 320)
+        decoder.setTargetSize(w, h)
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+    }
     try {
         val pixels = IntArray(bitmap.width * bitmap.height)
         bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
@@ -89,20 +128,32 @@ private data class AlignedSource(val reader: UprightJpeg, val dx: Int, val dy: I
 class StackRenderer {
     /** Only explicitly selected, same-scene JPEGs are merged; never writes to the input paths. */
     suspend fun render(base: Photo, others: List<Photo>, destination: File, strength: Int,
-                       protect: ProtectedRegion? = null, checkpoint: suspend (Int) -> Unit) {
+                       protect: ProtectedRegion? = null, keepGps: Boolean = false, checkpoint: suspend (Int) -> Unit) {
         require(others.isNotEmpty() && others.size <= 4) { "Choose between two and five photos" }
         require((listOf(base) + others).all { it.mime == "image/jpeg" && File(it.path).isFile }) { "Only available JPEG originals are supported" }
         require((listOf(base) + others).map { it.id }.distinct().size == others.size + 1) { "Choose different photos" }
         val sourceFiles = (listOf(base) + others).map { File(it.path).canonicalPath }
         require(destination.canonicalPath !in sourceFiles) { "The output must not overwrite an original" }
+        if (strength <= 0) {
+            ImageProcessor().process(base.copy(style = "Original", strength = 0), destination, keepGps = keepGps, checkpoint = checkpoint)
+            return
+        }
         val opened = mutableListOf<UprightJpeg>()
         try {
             val reference = UprightJpeg(base.path).also { opened += it }
             val pixels = reference.width.toLong() * reference.height
             val runtime = Runtime.getRuntime()
-            val freeHeap = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())
-            require(pixels <= Int.MAX_VALUE && pixels * 4 + 48L * 1024 * 1024 < freeHeap) {
-                "Not enough memory to merge these photos at full resolution"
+            fun availableHeap() = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())
+            val reserve = max(24L * 1024 * 1024, runtime.maxMemory() / 8)
+            val required = pixels * 4 + reserve
+            var freeHeap = availableHeap()
+            if (required >= freeHeap) {
+                // Prior previews and other completed jobs may leave reclaimable buffers.
+                runtime.gc()
+                freeHeap = availableHeap()
+            }
+            require(pixels <= Int.MAX_VALUE && required < freeHeap) {
+                "Not enough memory to merge these photos at full resolution (${required / 1048576} MB needed, ${freeHeap / 1048576} MB available)"
             }
             val refPreview = preview(base.path)
             val sources = mutableListOf<AlignedSource>()
@@ -123,8 +174,11 @@ class StackRenderer {
                 }
                 val exposure = stackExposure(refSamples.toIntArray(), otherSamples.toIntArray())
                     ?: error("Could not estimate exposure; choose clearer photos of the same scene")
-                sources += AlignedSource(reader, (alignment.dx.toDouble() * reference.width / refPreview.width).roundToInt(),
-                    (alignment.dy.toDouble() * reference.height / refPreview.height).roundToInt(), exposure)
+                val approximateX = (alignment.dx.toDouble() * reference.width / refPreview.width).roundToInt()
+                val approximateY = (alignment.dy.toDouble() * reference.height / refPreview.height).roundToInt()
+                val (dx, dy) = refineStackOffset(reference, reader, approximateX, approximateY)
+                    ?: error("Photos could not be aligned at full resolution; try steadier shots")
+                sources += AlignedSource(reader, dx, dy, exposure)
             }
             checkpoint(18)
             val result = try { Bitmap.createBitmap(reference.width, reference.height, Bitmap.Config.ARGB_8888) }
@@ -159,6 +213,7 @@ class StackRenderer {
                 }
                 val sourceExif = ExifInterface(base.path); val outputExif = ExifInterface(destination.path)
                 for (tag in SAFE_EXIF_TAGS) sourceExif.getAttribute(tag)?.let { outputExif.setAttribute(tag, it) }
+                if (keepGps) for (tag in GPS_EXIF_TAGS) sourceExif.getAttribute(tag)?.let { outputExif.setAttribute(tag, it) }
                 outputExif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
                 outputExif.saveAttributes()
                 checkpoint(90)

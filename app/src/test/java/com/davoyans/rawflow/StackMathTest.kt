@@ -30,6 +30,21 @@ class StackMathTest {
         assertEquals(base, fuseStackPixel(base, intArrayOf(moved), doubleArrayOf(1.0), 0f))
     }
 
+    @Test fun colourBoostKeepsGrayNeutral() {
+        val gray = 0xff909090.toInt()
+        val result = fuseStackPixel(gray, intArrayOf(gray), doubleArrayOf(1.0), 1f)
+        assertEquals(result ushr 16 and 255, result ushr 8 and 255)
+        assertEquals(result ushr 8 and 255, result and 255)
+    }
+
+    @Test fun selectedSubjectIsProtectedWithAFeatheredTransition() {
+        val region = ProtectedRegion(.25f, .25f, .75f, .75f)
+        assertEquals(0f, region.strengthAt(50, 50, 100, 100), 0f)
+        assertEquals(1f, region.strengthAt(0, 0, 100, 100), 0f)
+        val feather = region.strengthAt(24, 50, 100, 100)
+        assertTrue(feather > 0f && feather < 1f)
+    }
+
     @Test fun derivesExposureFromAlignedMidtones() {
         val base = IntArray(100) { 0xff808080.toInt() }
         val darker = IntArray(100) { 0xff606060.toInt() }

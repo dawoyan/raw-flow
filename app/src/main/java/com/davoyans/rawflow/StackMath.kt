@@ -40,10 +40,12 @@ private val LINEAR = DoubleArray(256) { value ->
     val c = value / 255.0
     if (c <= 0.04045) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
 }
-private fun toSrgb(linear: Double): Int {
-    val c = linear.coerceIn(0.0, 1.0)
-    return ((if (c <= 0.0031308) c * 12.92 else 1.055 * c.pow(1.0 / 2.4) - 0.055) * 255.0).roundToInt().coerceIn(0, 255)
+private val SRGB = IntArray(65536) { value ->
+    val c = value / 65535.0
+    ((if (c <= 0.0031308) c * 12.92 else 1.055 * c.pow(1.0 / 2.4) - 0.055) * 255.0).roundToInt().coerceIn(0, 255)
 }
+private fun toSrgb(linear: Double): Int = SRGB[(linear.coerceIn(0.0, 1.0) * 65535.0).roundToInt()]
+
 private fun luma(r: Double, g: Double, b: Double) = .2126 * r + .7152 * g + .0722 * b
 fun stackLinearLuma(pixel: Int): Double = luma(LINEAR[pixel ushr 16 and 255], LINEAR[pixel ushr 8 and 255], LINEAR[pixel and 255])
 
@@ -88,7 +90,13 @@ fun fuseStackPixel(reference: Int, others: IntArray, exposures: DoubleArray, str
         if (highlights && weight > 0.0) canRecoverHighlights = true
     }
     if (weights == 1.0) return reference
-    val rr = sumR / weights; val gg = sumG / weights; val bb = sumB / weights
+    val averageR = sumR / weights; val averageG = sumG / weights; val averageB = sumB / weights
+    val neutral = luma(averageR, averageG, averageB)
+    // A small bounded colour boost adds vibrancy without moving neutral grays.
+    val saturation = 1.0 + 0.08 * amount
+    val rr = neutral + (averageR - neutral) * saturation
+    val gg = neutral + (averageG - neutral) * saturation
+    val bb = neutral + (averageB - neutral) * saturation
     val mergedLuma = luma(rr, gg, bb)
     val compressed = if (canRecoverHighlights && mergedLuma > 0.70) 0.70 + 0.30 * (1.0 - exp(-(mergedLuma - 0.70) / 0.30)) else mergedLuma
     val scale = if (mergedLuma > 0.0) compressed / mergedLuma else 1.0

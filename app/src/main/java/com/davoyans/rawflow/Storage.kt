@@ -76,9 +76,56 @@ interface PhotoDao {
     suspend fun cancelledWithOutput(): List<Photo>
 }
 
-@Database(entities = [Photo::class], version = 3, exportSchema = false)
+@Entity
+data class StackJob(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val referenceId: Long,
+    val otherIds: String,
+    val createdAt: Long,
+    val strength: Int,
+    val protectLeft: Float? = null,
+    val protectTop: Float? = null,
+    val protectRight: Float? = null,
+    val protectBottom: Float? = null,
+    val state: String = "Waiting",
+    val progress: Int = 0,
+    val outputUri: String? = null,
+    val error: String? = null
+) {
+    val active get() = state == "Waiting" || state == "Processing"
+    fun protectedRegion(): ProtectedRegion? = if (protectLeft != null && protectTop != null && protectRight != null && protectBottom != null)
+        ProtectedRegion(protectLeft, protectTop, protectRight, protectBottom) else null
+}
+
+@Dao
+interface StackDao {
+    @Query("SELECT * FROM StackJob ORDER BY createdAt DESC, id DESC") fun observe(): Flow<List<StackJob>>
+    @Query("SELECT * FROM StackJob WHERE id = :id") suspend fun byId(id: Long): StackJob?
+    @Query("SELECT * FROM StackJob WHERE state IN ('Waiting', 'Processing') ORDER BY id LIMIT 1") suspend fun next(): StackJob?
+    @Query("SELECT * FROM StackJob WHERE state = 'Cancelled' AND outputUri IS NOT NULL") suspend fun cancelledWithOutput(): List<StackJob>
+    @Insert suspend fun insert(job: StackJob): Long
+    @Query("UPDATE StackJob SET state = 'Processing', progress = :progress, error = NULL WHERE id = :id AND state IN ('Waiting', 'Processing')")
+    suspend fun markActive(id: Long, progress: Int): Int
+    @Query("UPDATE StackJob SET outputUri = :uri WHERE id = :id AND state = 'Processing'") suspend fun reserve(id: Long, uri: String): Int
+    @Query("UPDATE StackJob SET state = 'Ready', progress = 100, outputUri = :uri, error = NULL WHERE id = :id AND state = 'Processing'")
+    suspend fun complete(id: Long, uri: String): Int
+    @Query("UPDATE StackJob SET state = 'Failed', progress = 0, outputUri = NULL, error = :error WHERE id = :id AND state = 'Processing'")
+    suspend fun fail(id: Long, error: String): Int
+    @Query("UPDATE StackJob SET state = 'Waiting', progress = 0, outputUri = NULL WHERE id = :id AND state = 'Processing'") suspend fun defer(id: Long): Int
+    @Query("UPDATE StackJob SET state = 'Cancelled', progress = 0 WHERE id = :id AND state IN ('Waiting', 'Processing')") suspend fun cancel(id: Long): Int
+    @Query("UPDATE StackJob SET outputUri = NULL WHERE id = :id AND state = 'Cancelled'") suspend fun clearCancelledOutput(id: Long): Int
+    @Query("UPDATE StackJob SET state = 'Waiting', error = NULL, progress = 0 WHERE id = :id AND state IN ('Failed', 'Cancelled') AND outputUri IS NULL")
+    suspend fun retry(id: Long): Int
+    @Query("UPDATE StackJob SET state = 'Undone' WHERE id = :id AND state = 'Ready'") suspend fun undo(id: Long): Int
+    @Query("UPDATE StackJob SET state = 'Ready' WHERE id = :id AND state = 'Undone' AND outputUri IS NOT NULL") suspend fun redo(id: Long): Int
+    @Query("DELETE FROM StackJob WHERE id = :id AND state IN ('Ready', 'Undone', 'Failed', 'Cancelled') AND (state != 'Cancelled' OR outputUri IS NULL)")
+    suspend fun remove(id: Long): Int
+}
+
+@Database(entities = [Photo::class, StackJob::class], version = 4, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun photos(): PhotoDao
+    abstract fun stacks(): StackDao
 }
 
 val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -102,10 +149,16 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
     }
 }
 
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS StackJob (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, referenceId INTEGER NOT NULL, otherIds TEXT NOT NULL, createdAt INTEGER NOT NULL, strength INTEGER NOT NULL, protectLeft REAL, protectTop REAL, protectRight REAL, protectBottom REAL, state TEXT NOT NULL, progress INTEGER NOT NULL, outputUri TEXT, error TEXT)")
+    }
+}
+
 class RawFlowApp : Application() {
     val db by lazy {
         Room.databaseBuilder(this, AppDatabase::class.java, "rawflow.db")
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
     }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val settings by lazy { FlowSettings(this) }
@@ -114,6 +167,15 @@ class RawFlowApp : Application() {
     val learning by lazy { LocalLearning(this) }
     val heavyWork = kotlinx.coroutines.sync.Mutex()
     val gemma by lazy { GemmaAdvisor(this) }
+
+    fun scheduleStacks() {
+        WorkManager.getInstance(this).enqueueUniqueWork(
+            "rawflow-stacks", ExistingWorkPolicy.APPEND_OR_REPLACE,
+            OneTimeWorkRequestBuilder<StackWorker>()
+                .setConstraints(Constraints.Builder().setRequiresStorageNotLow(true).build())
+                .build()
+        )
+    }
 
     fun schedule() {
         WorkManager.getInstance(this).enqueueUniqueWork(

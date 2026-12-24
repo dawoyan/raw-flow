@@ -15,10 +15,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -37,6 +39,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
@@ -50,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.content.IntentCompat
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.lifecycle.lifecycleScope
 
 class MainActivity : ComponentActivity() {
@@ -96,6 +104,7 @@ class MainActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContent {
             val photos by app.db.photos().observe().collectAsState(initial = emptyList())
+            val stacks by app.db.stacks().observe().collectAsState(initial = emptyList())
             val preferences by app.settings.values.collectAsState()
             val importing by app.importer.status.collectAsState()
             val gemma by app.gemma.state.collectAsState()
@@ -117,11 +126,25 @@ class MainActivity : ComponentActivity() {
                 surfaceVariant = Color(0xFFE4E8EF), onSurface = Color(0xFF17212C)
             )) {
                 LibraryScreen(
-                    photos, preferences, importing, app.thumbnails, gemma, app.learning,
+                    photos, stacks, preferences, importing, app.thumbnails, gemma, app.learning,
                     onImport = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     onFiles = { files.launch(arrayOf("image/*")) },
-                    onChange = { app.settings.change(it.style, it.maxEdge, it.paused, it.keepGps, it.strength); if (!it.paused) app.schedule() },
+                    onChange = { app.settings.change(it.style, it.maxEdge, it.paused, it.keepGps, it.strength); if (!it.paused) { app.schedule(); app.scheduleStacks() } },
                     onCancel = { id -> scope.launch { app.db.photos().cancel(id); app.schedule() } },
+                    onCreateStack = { base, others, strength, region ->
+                        scope.launch {
+                            app.db.stacks().insert(StackJob(referenceId = base.id, otherIds = others.joinToString(",") { it.id.toString() },
+                                createdAt = System.currentTimeMillis(), strength = strength,
+                                protectLeft = region?.left, protectTop = region?.top, protectRight = region?.right, protectBottom = region?.bottom))
+                            app.scheduleStacks()
+                            Toast.makeText(this@MainActivity, R.string.stack_queued, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onCancelStack = { id -> scope.launch { app.db.stacks().cancel(id); app.scheduleStacks() } },
+                    onRetryStack = { id -> scope.launch { if (app.db.stacks().retry(id) > 0) app.scheduleStacks() } },
+                    onRemoveStack = { id -> scope.launch { app.db.stacks().remove(id) } },
+                    onUndoStack = { id -> scope.launch { app.db.stacks().undo(id) } },
+                    onRedoStack = { id -> scope.launch { app.db.stacks().redo(id) } },
                     onRequeue = { photo, style, strength ->
                         scope.launch {
                             if (app.db.photos().requeue(photo.id, style, photo.maxEdge, strength) > 0) app.schedule()
@@ -144,6 +167,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         app.schedule()
+        app.scheduleStacks()
         app.importer.resumePending()
         if (savedInstanceState == null) receive(intent)
     }
@@ -231,7 +255,7 @@ private fun filterLabel(value: String): Int = when (value) {
 }
 private fun stateLabel(value: String): Int = when (value) {
     "Ready" -> R.string.ready
-    "Optimizing" -> R.string.optimizing
+    "Optimizing", "Processing" -> R.string.optimizing
     "Failed" -> R.string.failed
     "Cancelled" -> R.string.cancelled
     "Removing" -> R.string.removing
@@ -247,10 +271,13 @@ private fun styleLabel(value: String): Int = when (value) {
 }
 
 @Composable
-private fun LibraryScreen(
-    photos: List<Photo>, prefs: Preferences, importing: ImportStatus, cache: ThumbnailCache, gemma: GemmaStatus, learning: LocalLearning,
+internal fun LibraryScreen(
+    photos: List<Photo>, stacks: List<StackJob>, prefs: Preferences, importing: ImportStatus, cache: ThumbnailCache, gemma: GemmaStatus, learning: LocalLearning,
     onImport: () -> Unit, onFiles: () -> Unit, onChange: (Preferences) -> Unit,
     onCancel: (Long) -> Unit, onRequeue: (Photo, String, Int) -> Unit,
+    onCreateStack: (Photo, List<Photo>, Int, ProtectedRegion?) -> Unit,
+    onCancelStack: (Long) -> Unit, onRetryStack: (Long) -> Unit, onRemoveStack: (Long) -> Unit,
+    onUndoStack: (Long) -> Unit, onRedoStack: (Long) -> Unit,
     onShare: (Photo) -> Unit, onOpen: (Photo) -> Unit, onNotifications: () -> Unit,
     onResumeImports: () -> Unit, onRemove: (Photo) -> Unit, onGemmaInstall: () -> Unit, onGemmaRemove: () -> Unit,
     onGemmaCancel: () -> Unit, onGemmaSuggest: (Photo) -> Unit, onGemmaDownload: () -> Unit, onGemmaFolder: () -> Unit, onGemmaDirect: () -> Unit
@@ -260,13 +287,32 @@ private fun LibraryScreen(
     var newest by rememberSaveable { mutableStateOf(true) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf<Long?>(null) }
-    val waiting = photos.count { it.active }
-    val ready = photos.count { it.state == "Ready" }
+    var selectedStack by rememberSaveable { mutableStateOf<Long?>(null) }
+    var selectingStack by rememberSaveable { mutableStateOf(false) }
+    var selection by rememberSaveable { mutableStateOf(emptyList<Long>()) }
+    var mainPhoto by rememberSaveable { mutableStateOf<Long?>(null) }
+    var stackOptions by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val waiting = photos.count { it.active } + stacks.count { it.active }
+    val ready = photos.count { it.state == "Ready" } + stacks.count { it.state == "Ready" }
     val visible = remember(photos, filter, query, newest) {
         photos.filter { photo ->
             (filter == "All" || (filter == "Queue" && photo.active) || photo.state == filter)
                 && (query.isBlank() || photo.displayName.contains(query.trim(), ignoreCase = true))
         }.let { if (newest) it else it.reversed() }
+    }
+    val selectedStackJob = stacks.firstOrNull { it.id == selectedStack && it.state == "Ready" }
+    if (selectedStackJob != null) {
+        val base = photos.firstOrNull { it.id == selectedStackJob.referenceId }
+        val display = (base ?: Photo(sha256 = "missing", path = "", importedAt = selectedStackJob.createdAt)).copy(
+            id = -selectedStackJob.id, sha256 = "stack-${selectedStackJob.id}",
+            name = context.getString(R.string.stack_label, selectedStackJob.id.toInt()),
+            state = "Ready", outputUri = selectedStackJob.outputUri, analysis = "stack")
+        PhotoViewer(display, cache, prefs, gemma, learning, onDismiss = { selectedStack = null }, onCancel = {},
+            onRequeue = { _, _ -> }, onShare = { onShare(display) }, onOpen = { onOpen(display) },
+            onRemove = { onRemoveStack(selectedStackJob.id); selectedStack = null }, onSuggest = {}, onGemmaCancel = {}, isStack = true,
+            onUndoStack = { onUndoStack(selectedStackJob.id); selectedStack = null })
+        return
     }
     val selectedPhoto = photos.firstOrNull { it.id == selected }
     if (selectedPhoto != null) {
@@ -295,6 +341,15 @@ private fun LibraryScreen(
                     Text(stringResource(R.string.import_photos))
                 }
                 OutlinedButton(onClick = onFiles, enabled = !importing.running) { Text(stringResource(R.string.browse_files)) }
+            }
+            if (!selectingStack) {
+                OutlinedButton(onClick = { selectingStack = true; selection = emptyList(); mainPhoto = null }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.stack_make)) }
+            } else {
+                Text(stringResource(R.string.stack_select_hint), style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { selectingStack = false; selection = emptyList(); mainPhoto = null }) { Text(stringResource(R.string.stack_cancel_selection)) }
+                    Button(onClick = { if (selection.size >= 2 && mainPhoto in selection) stackOptions = true else Toast.makeText(context, R.string.stack_select_more, Toast.LENGTH_SHORT).show() }) { Text(stringResource(R.string.stack_continue)) }
+                }
             }
             Card(Modifier.fillMaxWidth().padding(vertical = 10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -341,7 +396,10 @@ private fun LibraryScreen(
                     Text(stringResource(if (newest) R.string.newest else R.string.oldest))
                 }
             }
-            if (visible.isEmpty()) {
+            val visibleStacks = if (selectingStack || query.isNotBlank()) emptyList() else stacks.filter {
+                filter == "All" || (filter == "Queue" && it.active) || it.state == filter
+            }
+            if (visible.isEmpty() && visibleStacks.isEmpty()) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(20.dp)) {
                         Image(painterResource(R.drawable.ic_camera_foreground), null, Modifier.size(90.dp))
@@ -359,18 +417,43 @@ private fun LibraryScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(bottom = 16.dp)
                 ) {
-                    items(visible, key = { it.id }) { photo ->
-                        PhotoCard(photo, cache) { selected = photo.id }
+                    items(visibleStacks, key = { "stack-${it.id}" }) { stack ->
+                        StackCard(stack, photos.firstOrNull { it.id == stack.referenceId }, cache,
+                            onClick = { if (stack.state == "Ready") selectedStack = stack.id },
+                            onCancel = { onCancelStack(stack.id) }, onRetry = { onRetryStack(stack.id) },
+                            onRedo = { onRedoStack(stack.id) }, onRemove = { onRemoveStack(stack.id) })
+                    }
+                    items(visible, key = { "photo-${it.id}" }) { photo ->
+                        PhotoCard(photo, cache, selectingStack, photo.id in selection, photo.id == mainPhoto,
+                            onMain = { mainPhoto = photo.id }) {
+                            if (!selectingStack) selected = photo.id else if (photo.id in selection) {
+                                selection = selection - photo.id
+                                if (mainPhoto == photo.id) mainPhoto = selection.firstOrNull()
+                            } else if (selection.size < 5) {
+                                selection = selection + photo.id
+                                if (mainPhoto == null) mainPhoto = photo.id
+                            } else Toast.makeText(context, R.string.stack_select_limit, Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             }
         }
     }
+    if (stackOptions) {
+        val base = photos.firstOrNull { it.id == mainPhoto }
+        val others = photos.filter { it.id in selection && it.id != mainPhoto }
+        if (base != null && others.isNotEmpty()) StackOptionsDialog(base, others, cache,
+            onDismiss = { stackOptions = false }, onCreate = { strength, region ->
+                onCreateStack(base, others, strength, region)
+                stackOptions = false; selectingStack = false; selection = emptyList(); mainPhoto = null
+            })
+    }
     if (settings) SettingsDialog(prefs, gemma, learning, onChange, { settings = false }, onNotifications, onGemmaInstall, onGemmaRemove, onGemmaCancel, onGemmaDownload, onGemmaFolder, onGemmaDirect)
 }
 
 @Composable
-private fun PhotoCard(photo: Photo, cache: ThumbnailCache, onClick: () -> Unit) {
+private fun PhotoCard(photo: Photo, cache: ThumbnailCache, selecting: Boolean = false, chosen: Boolean = false,
+                      main: Boolean = false, onMain: () -> Unit = {}, onClick: () -> Unit) {
     Card(onClick = onClick, shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Box(Modifier.fillMaxWidth().aspectRatio(1.24f)) {
             PreviewImage(photo, cache, 400, false, Modifier.fillMaxSize(), ContentScale.Crop)
@@ -386,6 +469,12 @@ private fun PhotoCard(photo: Photo, cache: ThumbnailCache, onClick: () -> Unit) 
                 Text(stringResource(stateLabel(photo.state)), color = Color.White,
                     style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp))
             }
+            if (selecting) {
+                Checkbox(checked = chosen, onCheckedChange = { onClick() }, modifier = Modifier.align(Alignment.TopEnd))
+                if (chosen) Surface(Modifier.align(Alignment.TopStart).padding(4.dp), color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(8.dp)) {
+                    TextButton(onClick = onMain) { Text(stringResource(if (main) R.string.stack_main else R.string.stack_use_main)) }
+                }
+            }
             if (photo.state == "Optimizing") LinearProgressIndicator(progress = { photo.progress / 100f },
                 modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter))
         }
@@ -396,6 +485,99 @@ private fun PhotoCard(photo: Photo, cache: ThumbnailCache, onClick: () -> Unit) 
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+@Composable
+private fun StackCard(job: StackJob, base: Photo?, cache: ThumbnailCache, onClick: () -> Unit, onCancel: () -> Unit, onRetry: () -> Unit,
+                      onRedo: () -> Unit, onRemove: () -> Unit) {
+    val context = LocalContext.current
+    val display = (base ?: Photo(sha256 = "missing", path = "", importedAt = job.createdAt)).copy(
+        id = -job.id, sha256 = "stack-${job.id}", name = context.getString(R.string.stack_label, job.id.toInt()),
+        state = if (job.state == "Ready") "Ready" else "Waiting", outputUri = job.outputUri)
+    Card(onClick = onClick, shape = RoundedCornerShape(14.dp)) {
+        PreviewImage(display, cache, 400, original = job.state != "Ready",
+            Modifier.fillMaxWidth().aspectRatio(1.24f), ContentScale.Crop)
+        Column(Modifier.padding(10.dp)) {
+            Text(display.name, style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(if (job.state == "Undone") R.string.stack_undone else stateLabel(job.state)), style = MaterialTheme.typography.bodySmall)
+            if (job.state == "Undone") {
+                TextButton(onClick = onRedo) { Text(stringResource(R.string.stack_redo)) }
+                TextButton(onClick = onRemove) { Text(stringResource(R.string.stack_remove)) }
+            }
+            if (job.active) {
+                if (job.state == "Processing") LinearProgressIndicator(progress = { job.progress / 100f }, modifier = Modifier.fillMaxWidth())
+                TextButton(onClick = onCancel) { Text(stringResource(R.string.stack_cancel)) }
+            } else if (job.state == "Failed" || job.state == "Cancelled") {
+                job.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                TextButton(onClick = onRetry, enabled = job.outputUri == null) { Text(stringResource(R.string.stack_retry)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StackOptionsDialog(base: Photo, others: List<Photo>, cache: ThumbnailCache,
+                               onDismiss: () -> Unit, onCreate: (Int, ProtectedRegion?) -> Unit) {
+    var strength by remember { mutableIntStateOf(75) }
+    var protect by remember { mutableStateOf(false) }
+    var start by remember { mutableStateOf<Offset?>(null) }
+    var end by remember { mutableStateOf<Offset?>(null) }
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    val dimensions by produceState<Pair<Int, Int>?>(null, base.path) {
+        value = withContext(Dispatchers.IO) { runCatching { UprightJpeg(base.path).use { it.width to it.height } }.getOrNull() }
+    }
+    fun imageBounds(): Pair<Offset, Size>? {
+        val (width, height) = dimensions ?: return null
+        if (viewport.width <= 0 || viewport.height <= 0) return null
+        val scale = minOf(viewport.width.toFloat() / width, viewport.height.toFloat() / height)
+        val size = Size(width * scale, height * scale)
+        return Offset((viewport.width - size.width) / 2f, (viewport.height - size.height) / 2f) to size
+    }
+    fun normalize(point: Offset): Offset {
+        val (offset, size) = imageBounds() ?: return Offset.Zero
+        return Offset(((point.x - offset.x) / size.width).coerceIn(0f, 1f), ((point.y - offset.y) / size.height).coerceIn(0f, 1f))
+    }
+    val region = if (protect && start != null && end != null) {
+        val a = requireNotNull(start); val b = requireNotNull(end)
+        val left = minOf(a.x, b.x); val right = maxOf(a.x, b.x); val top = minOf(a.y, b.y); val bottom = maxOf(a.y, b.y)
+        if (right - left >= .02f && bottom - top >= .02f) ProtectedRegion(left, top, right, bottom) else null
+    } else null
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.stack_make)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(stringResource(R.string.stack_format_hint), style = MaterialTheme.typography.bodySmall)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = protect, onCheckedChange = { protect = it }, modifier = Modifier.testTag("stack-protect"))
+                    Text(stringResource(R.string.stack_protect))
+                }
+                if (protect) {
+                    Text(stringResource(R.string.stack_protect_hint), style = MaterialTheme.typography.bodySmall)
+                    val gesture = Modifier.pointerInput(dimensions, viewport) {
+                        detectDragGestures(onDragStart = { p -> start = normalize(p); end = start },
+                            onDrag = { change, _ -> end = normalize(change.position); change.consume() })
+                    }
+                    Box(Modifier.fillMaxWidth().height(200.dp).onSizeChanged { viewport = it }
+                        .testTag(if (dimensions != null && viewport != IntSize.Zero) "stack-mask-ready" else "stack-mask-loading")
+                        .then(if (dimensions != null) gesture else Modifier)) {
+                        PreviewImage(base, cache, 1200, true, Modifier.fillMaxSize(), ContentScale.Fit)
+                        if (region != null) {
+                            Canvas(Modifier.fillMaxSize()) {
+                                val bounds = imageBounds() ?: return@Canvas
+                                val offset = bounds.first; val image = bounds.second
+                                val point = Offset(offset.x + region.left * image.width, offset.y + region.top * image.height)
+                                val rect = Size((region.right - region.left) * image.width, (region.bottom - region.top) * image.height)
+                                drawRect(Color(0x6639A96B), topLeft = point, size = rect)
+                                drawRect(Color.White, topLeft = point, size = rect, style = Stroke(width = 2.dp.toPx()))
+                            }
+                        }
+                    }
+                }
+                Text(stringResource(R.string.stack_strength, strength), style = MaterialTheme.typography.bodyMedium)
+                Slider(value = strength.toFloat(), onValueChange = { strength = it.toInt() }, valueRange = 0f..100f)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onCreate(strength, region) }, enabled = (!protect || region != null) && base.mime == "image/jpeg" && others.all { it.mime == "image/jpeg" }) { Text(stringResource(R.string.stack_merge)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } })
 }
 
 @Composable
@@ -425,7 +607,7 @@ private fun PreviewImage(photo: Photo, cache: ThumbnailCache, edge: Int, origina
 @Composable
 internal fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences, gemma: GemmaStatus, learning: LocalLearning, onDismiss: () -> Unit,
                         onCancel: () -> Unit, onRequeue: (String, Int) -> Unit, onShare: () -> Unit, onOpen: () -> Unit,
-                        onRemove: () -> Unit, onSuggest: () -> Unit, onGemmaCancel: () -> Unit) {
+                        onRemove: () -> Unit, onSuggest: () -> Unit, onGemmaCancel: () -> Unit, isStack: Boolean = false, onUndoStack: () -> Unit = {}) {
     val learningRevision by learning.revision.collectAsState()
     val feedback = remember(photo.id, photo.revision, learningRevision) { learning.choice(photo) }
     var comparisonMode by rememberSaveable(photo.id) { mutableStateOf("compare") }
@@ -486,7 +668,7 @@ internal fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences
                     Text(stringResource(R.string.after_pending), style = MaterialTheme.typography.bodySmall)
                 }
                 Text(stringResource(stateLabel(photo.state)), style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(R.string.style_setting) + ": " + stringResource(styleLabel(photo.style)))
+                if (!isStack) Text(stringResource(R.string.style_setting) + ": " + stringResource(styleLabel(photo.style)))
                 if (photo.width > 0) Text("${photo.width} × ${photo.height}")
                 val date = java.util.Date(photo.capturedAt.takeIf { it > 0 } ?: photo.importedAt)
                 Text((if (photo.capturedAt <= 0) stringResource(R.string.import_date) + ": " else "") + java.text.DateFormat.getDateTimeInstance().format(date), style = MaterialTheme.typography.bodySmall)
@@ -526,11 +708,12 @@ internal fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences
                             OutlinedButton(onClick = onOpen, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.open_photo)) }
                         }
                     }
-                    OutlinedButton(onClick = { reprocess = true }, modifier = Modifier.fillMaxWidth(),
+                    if (isStack) OutlinedButton(onClick = onUndoStack, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.stack_undo)) }
+                    if (!isStack) OutlinedButton(onClick = { reprocess = true }, modifier = Modifier.fillMaxWidth(),
                         enabled = photo.state != "Cancelled" || photo.outputUri == null) {
                         Text(stringResource(if (photo.state == "Ready") R.string.reprocess else R.string.retry))
                     }
-                    if (gemma.modelInstalled) {
+                    if (!isStack && gemma.modelInstalled) {
                         HorizontalDivider(Modifier.padding(vertical = 10.dp))
                         Text(stringResource(R.string.gemma_title), style = MaterialTheme.typography.titleMedium)
                         Text(stringResource(R.string.gemma_advice), style = MaterialTheme.typography.bodySmall)
@@ -558,7 +741,7 @@ internal fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences
     }
     if (confirmRemove) AlertDialog(onDismissRequest = { confirmRemove = false },
         title = { Text(stringResource(R.string.remove_photo)) },
-        text = { Text(stringResource(R.string.remove_confirmation)) },
+        text = { Text(stringResource(if (isStack) R.string.stack_remove_confirmation else R.string.remove_confirmation)) },
         confirmButton = { TextButton(onClick = { confirmRemove = false; onRemove() }) { Text(stringResource(R.string.remove_photo)) } },
         dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text(stringResource(R.string.close)) } })
     if (confirmCancel) AlertDialog(onDismissRequest = { confirmCancel = false },

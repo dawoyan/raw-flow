@@ -1,12 +1,16 @@
 package com.davoyans.rawflow
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -52,4 +56,69 @@ class PhotoViewerTest {
         val actionBounds = bottom.getUnclippedBoundsInRoot()
         assertTrue("Bottom action should leave at least 48 dp for system controls", rootBounds.bottom - actionBounds.bottom >= 48.dp)
     }
+    @Test fun stackSelectionChoosesReferenceAndProtectsSubject() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val fixture = java.io.File.createTempFile("stack-ui", ".jpg", context.cacheDir)
+        try {
+            val bitmap = android.graphics.Bitmap.createBitmap(96, 64, android.graphics.Bitmap.Config.ARGB_8888)
+            try { fixture.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, it) } }
+            finally { bitmap.recycle() }
+            val first = Photo(id = 41, sha256 = "first", name = "First shot", path = fixture.path, importedAt = 1, mime = "image/jpeg")
+            val second = Photo(id = 42, sha256 = "second", name = "Second shot", path = fixture.path, importedAt = 2, mime = "image/jpeg")
+            var submittedBase: Long? = null
+            var submittedOthers: List<Long> = emptyList()
+            var submittedRegion: ProtectedRegion? = null
+            compose.setContent {
+                MaterialTheme {
+                    LibraryScreen(photos = listOf(first, second), stacks = emptyList(), prefs = Preferences(), importing = ImportStatus(),
+                        cache = ThumbnailCache(context), gemma = GemmaStatus(), learning = LocalLearning(context),
+                        onImport = {}, onFiles = {}, onChange = {}, onCancel = {}, onRequeue = { _, _, _ -> },
+                        onCreateStack = { base, others, _, region -> submittedBase = base.id; submittedOthers = others.map { it.id }; submittedRegion = region },
+                        onCancelStack = {}, onRetryStack = {}, onRemoveStack = {}, onUndoStack = {}, onRedoStack = {}, onShare = {}, onOpen = {}, onNotifications = {},
+                        onResumeImports = {}, onRemove = {}, onGemmaInstall = {}, onGemmaRemove = {}, onGemmaCancel = {},
+                        onGemmaSuggest = {}, onGemmaDownload = {}, onGemmaFolder = {}, onGemmaDirect = {})
+                }
+            }
+            compose.onNodeWithText("Photo stack").performClick()
+            compose.onNodeWithText("First shot").performClick()
+            compose.onNodeWithText("Second shot").performClick()
+            compose.onNodeWithText("Use as main").performClick()
+            compose.onNodeWithText("Continue").performClick()
+            compose.onNodeWithTag("stack-protect").performClick()
+            compose.waitUntil(5000) { compose.onAllNodesWithTag("stack-mask-ready").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("stack-mask-ready").performScrollTo().performTouchInput {
+                swipe(start = center + Offset(-70f, -50f), end = center + Offset(70f, 50f))
+            }
+            compose.onNodeWithText("Merge photos").performClick()
+            compose.runOnIdle {
+                org.junit.Assert.assertEquals(42L, submittedBase)
+                org.junit.Assert.assertEquals(listOf(41L), submittedOthers)
+                org.junit.Assert.assertNotNull(submittedRegion)
+            }
+        } finally { fixture.delete() }
+    }
+
+    @Test fun stackUndoAndRedoKeepsTheResultInTheLibrary() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val base = Photo(id = 61, sha256 = "undo-base", name = "Base", path = "missing", importedAt = 1)
+        compose.setContent {
+            var state by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("Ready") }
+            val stack = StackJob(id = 99, referenceId = 61, otherIds = "62", createdAt = 1, strength = 75, state = state, outputUri = "content://missing/99")
+            MaterialTheme {
+                LibraryScreen(photos = listOf(base), stacks = listOf(stack), prefs = Preferences(), importing = ImportStatus(),
+                    cache = ThumbnailCache(context), gemma = GemmaStatus(), learning = LocalLearning(context),
+                    onImport = {}, onFiles = {}, onChange = {}, onCancel = {}, onRequeue = { _, _, _ -> },
+                    onCreateStack = { _, _, _, _ -> }, onCancelStack = {}, onRetryStack = {}, onRemoveStack = {},
+                    onUndoStack = { state = "Undone" }, onRedoStack = { state = "Ready" },
+                    onShare = {}, onOpen = {}, onNotifications = {}, onResumeImports = {}, onRemove = {},
+                    onGemmaInstall = {}, onGemmaRemove = {}, onGemmaCancel = {}, onGemmaSuggest = {}, onGemmaDownload = {}, onGemmaFolder = {}, onGemmaDirect = {})
+            }
+        }
+        compose.onNodeWithText("Stack 99").performClick()
+        compose.onNodeWithText("Undo merge").performScrollTo().performClick()
+        compose.onNodeWithText("Merge undone").assertIsDisplayed()
+        compose.onNodeWithText("Redo merge").performClick()
+        compose.onNodeWithText("Stack 99").assertIsDisplayed()
+    }
+
 }

@@ -1,6 +1,6 @@
 # RawFlow Mobile
 
-Android 12+ photo import, local enhancement, and export for Sony camera and phone images. Application ID: `com.davoyans.rawflow`. Version 0.2.12 is an incomplete stage A development preview pending device verification.
+Android 12+ photo import, local enhancement, and export for Sony camera and phone images. Application ID: `com.davoyans.rawflow`. Version 0.2.18 is a development preview development preview pending device verification.
 
 ## Features
 
@@ -14,6 +14,12 @@ Android 12+ photo import, local enhancement, and export for Sony camera and phon
 - A persistent WorkManager queue, foreground progress notifications when permitted by Android, global pause/resume, per-photo cancel/retry, progress persistence, and MediaStore pending-row recovery. A paused photo restarts from its intact private original.
 - English, Russian and Armenian interface resources; system light/dark mode; original mirrorless-camera adaptive launcher icon, including a monochrome version on Android 13+.
 - Internet access is used only for the optional model download; photo processing and model inference run locally.
+
+## Photo stack (experimental)
+
+Select Photo stack in the library, select two to five JPEGs of the same scene, and choose the main photo. Optionally draw a box around the subject to retain that region from the main photo, then choose strength and start the background merge. The stack stores its selected images and settings, uses the main photo as reference, aligns small translations, skips disagreeing pixels, and saves a separate full-resolution JPEG. Open the finished stack to compare it with the main photo; Undo and Redo change its library state without removing the source photos or exported result. A zero-strength stack preserves the original JPEG image data.
+
+This first version accepts equal-sized sRGB JPEGs only, requires enough memory for one full-size output, and does not handle large rotation, perspective or parallax. JPEG encoding can change pixels even inside the protected region. The reference image and other originals are never modified. Synthetic comparisons are in [Results/tools/index.html](Results/tools/index.html); image quality and operation on actual handheld or bracketed camera photos remain unverified.
 
 ## Optional Gemma vision recommendations (experimental)
 
