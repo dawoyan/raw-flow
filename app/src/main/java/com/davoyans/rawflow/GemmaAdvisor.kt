@@ -23,13 +23,19 @@ data class GemmaStatus(
 
 private const val SHARED_FOLDER_ID = "primary:Documents/Shared"
 private const val STORAGE_AUTHORITY = "com.android.externalstorage.documents"
-private const val MODEL_ID = "primary:Documents/Shared/gemma-4-e2b.litertlm"
+private val SHARED_MODEL_IDS = listOf(
+    "primary:Documents/Shared/gemma-4-e2b.litertlm",
+    "primary:Documents/Shared/gemma-4-E2B-it.litertlm"
+)
 private const val MODEL_BYTES = 2_588_147_712L
 private const val MODEL_SHA256 = "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c"
 private const val MODEL_URL = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/2e12bfd869b2962984f97a1f2a26807316d534cc/gemma-4-E2B-it.litertlm"
 
 fun isSharedGemmaFolder(authority: String?, documentId: String): Boolean =
     authority == STORAGE_AUTHORITY && documentId == SHARED_FOLDER_ID
+
+fun isSharedGemmaFile(authority: String?, documentId: String): Boolean =
+    authority == STORAGE_AUTHORITY && documentId in SHARED_MODEL_IDS
 
 /** Access the shared model through a persisted document grant; never copy or delete it. */
 class GemmaAdvisor(private val app: RawFlowApp) {
@@ -42,7 +48,7 @@ class GemmaAdvisor(private val app: RawFlowApp) {
     private fun usable(uri: Uri): Boolean = runCatching {
         val downloadId = prefs.getLong("installed_download_id", -1L)
         val isDownloaded = downloadId >= 0 && downloads.getUriForDownloadedFile(downloadId) == uri
-        val isSharedDocument = runCatching { DocumentsContract.getDocumentId(uri) == MODEL_ID }.getOrDefault(false)
+        val isSharedDocument = runCatching { isSharedGemmaFile(uri.authority, DocumentsContract.getDocumentId(uri)) }.getOrDefault(false)
         (isDownloaded || isSharedDocument) &&
             app.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize == MODEL_BYTES } == true
     }.getOrDefault(false)
@@ -128,9 +134,11 @@ class GemmaAdvisor(private val app: RawFlowApp) {
             require(isSharedGemmaFolder(tree.authority, DocumentsContract.getTreeDocumentId(tree))) {
                 "Choose the Shared folder inside Internal storage / Documents"
             }
-            val document = DocumentsContract.buildDocumentUriUsingTree(tree, MODEL_ID)
             app.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            require(usable(document)) { "Gemma is not accessible in Documents/Shared. Download it using the button in Settings." }
+            val document = SHARED_MODEL_IDS.asSequence()
+                .map { DocumentsContract.buildDocumentUriUsingTree(tree, it) }
+                .firstOrNull { usable(it) }
+                ?: error("Could not open the shared Gemma 4 E2B file. Check its name and that it is complete.")
             val oldGrant = prefs.getString("folder_grant", null)?.let(Uri::parse)
             oldGrant?.takeIf { it != tree }?.let { runCatching { app.contentResolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
             prefs.edit().remove("installed_download_id").putString("uri", document.toString()).putString("folder_grant", tree.toString()).apply()
@@ -140,7 +148,7 @@ class GemmaAdvisor(private val app: RawFlowApp) {
     fun install(uri: Uri) {
         if (_state.value.busy) return
         try {
-            require(DocumentsContract.getDocumentId(uri) == MODEL_ID) { "Select Documents/Shared/gemma-4-e2b.litertlm" }
+            require(isSharedGemmaFile(uri.authority, DocumentsContract.getDocumentId(uri))) { "Select the shared Gemma 4 E2B file in Documents/Shared" }
             app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             require(usable(uri)) { "Shared Gemma is missing, inaccessible or incomplete" }
             savedUri()?.takeIf { it != uri }?.let { runCatching { app.contentResolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }

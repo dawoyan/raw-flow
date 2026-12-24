@@ -70,6 +70,10 @@ class ImageProcessingTest {
         assertTrue(isSharedGemmaFolder("com.android.externalstorage.documents", "primary:Documents/Shared"))
         assertFalse(isSharedGemmaFolder("com.android.externalstorage.documents", "primary:Documents"))
         assertFalse(isSharedGemmaFolder("other.provider", "primary:Documents/Shared"))
+        assertTrue(isSharedGemmaFile("com.android.externalstorage.documents", "primary:Documents/Shared/gemma-4-e2b.litertlm"))
+        assertTrue(isSharedGemmaFile("com.android.externalstorage.documents", "primary:Documents/Shared/gemma-4-E2B-it.litertlm"))
+        assertFalse(isSharedGemmaFile("com.android.externalstorage.documents", "primary:Documents/Shared/another-model.litertlm"))
+        assertFalse(isSharedGemmaFile("other.provider", "primary:Documents/Shared/gemma-4-e2b.litertlm"))
     }
 
     @Test fun onlyAllowedModelStylesMayBeApplied() {
