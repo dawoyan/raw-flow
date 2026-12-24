@@ -6,6 +6,7 @@ permissions:
   contents: read
 jobs:
   build:
+    needs: device
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -27,15 +28,15 @@ jobs:
           test "$size" -lt 100000000
           sha256sum app/build/outputs/apk/debug/app-debug.apk
           $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)/apksigner verify --print-certs app/build/outputs/apk/debug/app-debug.apk | head -3
-          git fetch --depth 1 origin apk-downloads
-          git worktree add ../apk FETCH_HEAD
+          git fetch origin apk-downloads
+          git worktree add ../apk 41fc3119f8ef32c55a75b26a6e25ab45c390943f
           cp app/build/outputs/apk/debug/app-debug.apk "../apk/$name"
           cd ../apk
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "$name"
           git commit -m "Add RawFlow $version debug APK built on GitHub"
-          git push origin HEAD:apk-downloads
+          git push --force origin HEAD:apk-downloads
   device:
     runs-on: ubuntu-latest
     timeout-minutes: 45
