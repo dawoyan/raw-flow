@@ -55,6 +55,27 @@ private fun evenCopy(image: Bitmap): Bitmap {
     return Bitmap.createBitmap(evenLight(px, image.width, image.height), image.width, image.height, Bitmap.Config.ARGB_8888)
 }
 
+/** Where the picture clearly shows a person, or null. */
+private fun personArea(image: Bitmap): Rect? {
+    val segmenter = Segmentation.getClient(SelfieSegmenterOptions.Builder().setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE).build())
+    try {
+        val mask = Tasks.await(segmenter.process(InputImage.fromBitmap(image, 0)), DETECT_SECONDS, TimeUnit.SECONDS)
+        val values = mask.buffer.apply { rewind() }.asFloatBuffer()
+        val area = Rect(mask.width, mask.height, 0, 0); var count = 0; var all = 0
+        for (y in 0 until mask.height step 4) for (x in 0 until mask.width step 4) {
+            all++
+            if (values.get(y * mask.width + x) > 0.75f) {
+                count++
+                area.left = min(area.left, x); area.top = min(area.top, y); area.right = max(area.right, x + 1); area.bottom = max(area.bottom, y + 1)
+            }
+        }
+        if (count < all / 80) return null
+        fun sx(x: Int) = x * image.width / mask.width
+        fun sy(y: Int) = y * image.height / mask.height
+        return Rect(sx(area.left), sy(area.top), sx(area.right), sy(area.bottom)).takeIf { it.width() > 24 && it.height() > 24 }
+    } finally { segmenter.close() }
+}
+
 /** Every face as its box in picture fractions and its shape. */
 private fun findFaces(photo: Bitmap, marks: List<FloatArray>): List<Pair<FloatArray, FaceShape>> {
     val finder = FaceDetection.getClient(FaceDetectorOptions.Builder()
@@ -108,15 +129,15 @@ private fun findFaces(photo: Bitmap, marks: List<FloatArray>): List<Pair<FloatAr
         var found = detect(image).map { Rect(it.boundingBox) to shapeFromLandmarks(it, w, h) { p -> p } }
         if (found.isEmpty()) { how = "evened light"; found = detect(even.value).map { Rect(it.boundingBox) to shapeFromLandmarks(it, w, h) { p -> p } } }
         if (found.isEmpty()) {
-            // Small or dark faces: look at overlapping parts, enlarged.
-            how = "parts"
-            val side = min(w, h) * 6 / 10
-            val columns = if (w > side) max(2, (w - side) * 2 / side + 1) else 1; val rows = max(2, (h - side) * 2 / side + 1)
-            for (r in 0 until rows) for (c in 0 until columns) {
-                val x = if (columns == 1) 0 else (w - side) * c / (columns - 1); val y = (h - side) * r / (rows - 1)
-                closer(Rect(x, y, min(w, x + side), min(h, y + side)), 960)?.let { f ->
-                    if (found.none { Rect.intersects(it.first, f.first) }) found = found + f
-                }
+            // Small or very dark faces: look closer, but only where the outline of a person is seen, so other photos stay quick.
+            how = "close look"
+            val person = try { personArea(even.value) } catch (e: Exception) { failed("Person search", e); null }
+            if (person != null) {
+                val pad = person.width() / 8
+                val left = max(0, person.left - pad); val right = min(w, person.right + pad); val top = max(0, person.top - pad)
+                // First the upper part as high as it is wide, then the whole person.
+                for (bottom in listOf(top + (right - left), person.bottom).map { min(h, it) }.distinct())
+                    if (found.isEmpty()) closer(Rect(left, top, right, bottom), 800)?.let { found = listOf(it) }
             }
         }
         // A cat or dog is sometimes taken for a person; it must not get smooth skin.

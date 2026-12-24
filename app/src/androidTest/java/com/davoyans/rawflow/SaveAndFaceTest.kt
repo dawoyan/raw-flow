@@ -67,7 +67,7 @@ class SaveAndFaceTest {
         val exif = app.contentResolver.openInputStream(uri)!!.use { ExifInterface(it) }
         assertEquals("Test Camera", exif.getAttribute(ExifInterface.TAG_MAKE)); assertEquals("Test Lens 35mm", exif.getAttribute(ExifInterface.TAG_LENS_MODEL))
         assertEquals(40.1, requireNotNull(exif.latLong)[0], 0.001)
-        assertEquals(ExifInterface.ORIENTATION_NORMAL, exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, 1))
+        assertTrue("upright", exif.rotationDegrees == 0 && !exif.isFlipped)
     }
 
     @Test fun copyKeepsNameFolderTimeAndMetadata() {
