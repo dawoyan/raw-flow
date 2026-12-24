@@ -75,4 +75,5 @@
     <string name="bright">Լուսավոր</string>
     <string name="strength">Ուժգնություն՝ %1$d%%</string>
     <string name="no_correction">Ուղղում անհրաժեշտ չէ</string>
+    <string name="photos_added">Ավելացվել է %1$d լուսանկար</string>
 </resources>

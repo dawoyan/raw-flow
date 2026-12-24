@@ -44,9 +44,12 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
 import androidx.core.content.IntentCompat
 import kotlinx.coroutines.launch
+import androidx.lifecycle.lifecycleScope
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as RawFlowApp
+    private var finishAfterShare = false
+    private var observedShareImport = false
     private val picker = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(100)) { imports(it) }
     private val files = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { imports(it) }
     private val modelFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(app.gemma::install) }
@@ -54,6 +57,23 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        finishAfterShare = savedInstanceState?.getBoolean("finishAfterShare") ?: false
+        observedShareImport = savedInstanceState?.getBoolean("observedShareImport") ?: false
+        lifecycleScope.launch {
+            app.importer.status.collect { status ->
+                if (finishAfterShare && status.running) observedShareImport = true
+                if (!status.running && status.total > 0 && status.small && !getPreferences(MODE_PRIVATE).getBoolean("smallWarningShown", false)) {
+                    getPreferences(MODE_PRIVATE).edit().putBoolean("smallWarningShown", true).apply()
+                    Toast.makeText(this@MainActivity, R.string.small_warning, Toast.LENGTH_LONG).show()
+                }
+                if (finishAfterShare && observedShareImport && !status.running && !status.storageLow && status.done == status.total) {
+                    finishAfterShare = false
+                    observedShareImport = false
+                    Toast.makeText(this@MainActivity, getString(R.string.photos_added, status.added), Toast.LENGTH_LONG).show()
+                    finish()
+                }
+            }
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContent {
             val photos by app.db.photos().observe().collectAsState(initial = emptyList())
@@ -106,6 +126,12 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) receive(intent)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("finishAfterShare", finishAfterShare)
+        outState.putBoolean("observedShareImport", observedShareImport)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -121,7 +147,12 @@ class MainActivity : ComponentActivity() {
         val clip = if (intent.action in listOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) {
             intent.clipData?.let { data -> (0 until data.itemCount).mapNotNull { data.getItemAt(it).uri } }.orEmpty()
         } else emptyList()
-        imports((streams + clip).distinct())
+        val uris = (streams + clip).distinct()
+        if (uris.isNotEmpty()) {
+            finishAfterShare = true
+            observedShareImport = false
+            imports(uris)
+        }
     }
 
     private fun imports(uris: List<Uri>) {
@@ -261,7 +292,6 @@ private fun LibraryScreen(
                         Text(stringResource(R.string.storage_low), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                         if (!importing.running) TextButton(onClick = onResumeImports) { Text(stringResource(R.string.retry)) }
                     }
-                    if (importing.small && !importing.running) Text(stringResource(R.string.small_warning), style = MaterialTheme.typography.bodySmall)
                 }
             }
             OutlinedTextField(

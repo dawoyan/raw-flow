@@ -75,4 +75,5 @@
     <string name="bright">Светлый</string>
     <string name="strength">Интенсивность: %1$d%%</string>
     <string name="no_correction">Коррекция не требуется</string>
+    <string name="photos_added">Добавлено фото: %1$d</string>
 </resources>
