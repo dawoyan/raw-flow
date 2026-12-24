@@ -98,4 +98,7 @@
     <string name="gemma_log_copy">Պատճենել Gemma-ի ախտորոշումը</string>
     <string name="gemma_log_empty">Gemma-ի գրառումներ դեռ չկան։</string>
     <string name="gemma_log_copied">Ախտորոշումը պատճենված է</string>
+    <string name="zoom_hint">Մեծացրեք երկու մատով և տեղափոխեք երկու լուսանկարները։ Հպեք լուսանկարին՝ այն ավելի մեծ տեսնելու համար։</string>
+    <string name="zoom_level">Մեծացում՝ %1$d%%</string>
+    <string name="zoom_reset">Վերակայել</string>
 </resources>

@@ -98,4 +98,7 @@
     <string name="gemma_log_copy">Копировать диагностику Gemma</string>
     <string name="gemma_log_empty">События Gemma пока не записаны.</string>
     <string name="gemma_log_copied">Диагностика скопирована</string>
+    <string name="zoom_hint">Сведите пальцы для увеличения и перетащите оба фото. Нажмите на фото, чтобы открыть крупнее.</string>
+    <string name="zoom_level">Масштаб %1$d%%</string>
+    <string name="zoom_reset">Сброс</string>
 </resources>

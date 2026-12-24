@@ -11,12 +11,14 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -31,7 +33,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -40,8 +47,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
 import androidx.core.content.IntentCompat
 import kotlinx.coroutines.launch
@@ -263,6 +268,15 @@ private fun LibraryScreen(
                 && (query.isBlank() || photo.displayName.contains(query.trim(), ignoreCase = true))
         }.let { if (newest) it else it.reversed() }
     }
+    val selectedPhoto = photos.firstOrNull { it.id == selected }
+    if (selectedPhoto != null) {
+        PhotoViewer(selectedPhoto, cache, prefs, gemma, learning, onDismiss = { selected = null }, onCancel = { onCancel(selectedPhoto.id) },
+            onRequeue = { style, strength -> onRequeue(selectedPhoto, style, strength) },
+            onShare = { onShare(selectedPhoto) }, onOpen = { onOpen(selectedPhoto) },
+            onRemove = { onRemove(selectedPhoto); selected = null },
+            onSuggest = { onGemmaSuggest(selectedPhoto) }, onGemmaCancel = onGemmaCancel)
+        return
+    }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -352,13 +366,6 @@ private fun LibraryScreen(
             }
         }
     }
-    photos.firstOrNull { it.id == selected }?.let { photo ->
-        PhotoViewer(photo, cache, prefs, gemma, learning, onDismiss = { selected = null }, onCancel = { onCancel(photo.id) },
-            onRequeue = { style, strength -> onRequeue(photo, style, strength) },
-            onShare = { onShare(photo) }, onOpen = { onOpen(photo) },
-            onRemove = { onRemove(photo); selected = null },
-            onSuggest = { onGemmaSuggest(photo) }, onGemmaCancel = onGemmaCancel)
-    }
     if (settings) SettingsDialog(prefs, gemma, learning, onChange, { settings = false }, onNotifications, onGemmaInstall, onGemmaRemove, onGemmaCancel, onGemmaDownload, onGemmaFolder, onGemmaDirect)
 }
 
@@ -392,7 +399,8 @@ private fun PhotoCard(photo: Photo, cache: ThumbnailCache, onClick: () -> Unit) 
 }
 
 @Composable
-private fun PreviewImage(photo: Photo, cache: ThumbnailCache, edge: Int, original: Boolean, modifier: Modifier, scale: ContentScale) {
+private fun PreviewImage(photo: Photo, cache: ThumbnailCache, edge: Int, original: Boolean, modifier: Modifier, scale: ContentScale,
+                         zoom: Float = 1f, pan: Offset = Offset.Zero) {
     val showOutput = photo.state == "Ready" && !original
     key(photo.id, photo.revision, original, showOutput, photo.outputUri, edge) {
         var loaded by remember { mutableStateOf(false) }
@@ -400,10 +408,11 @@ private fun PreviewImage(photo: Photo, cache: ThumbnailCache, edge: Int, origina
             value = cache.load(photo, edge, original)
             loaded = true
         }
-        Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+        Box(modifier.clipToBounds().background(MaterialTheme.colorScheme.surfaceVariant).testTag(if (original) "before-preview" else "after-preview"), contentAlignment = Alignment.Center) {
             val image = bitmap
             if (image != null) {
-                Image(image.asImageBitmap(), contentDescription = photo.displayName, modifier = Modifier.fillMaxSize(), contentScale = scale)
+                Image(image.asImageBitmap(), contentDescription = photo.displayName,
+                    modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y }, contentScale = scale)
             } else if (loaded) {
                 Text(stringResource(R.string.preview_unavailable), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
             } else {
@@ -414,7 +423,7 @@ private fun PreviewImage(photo: Photo, cache: ThumbnailCache, edge: Int, origina
 }
 
 @Composable
-private fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences, gemma: GemmaStatus, learning: LocalLearning, onDismiss: () -> Unit,
+internal fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences, gemma: GemmaStatus, learning: LocalLearning, onDismiss: () -> Unit,
                         onCancel: () -> Unit, onRequeue: (String, Int) -> Unit, onShare: () -> Unit, onOpen: () -> Unit,
                         onRemove: () -> Unit, onSuggest: () -> Unit, onGemmaCancel: () -> Unit) {
     val learningRevision by learning.revision.collectAsState()
@@ -423,9 +432,20 @@ private fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences,
     var confirmCancel by remember { mutableStateOf(false) }
     var reprocess by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp)) {
+    var zoom by rememberSaveable(photo.id) { mutableFloatStateOf(1f) }
+    var pan by remember(photo.id) { mutableStateOf(Offset.Zero) }
+    BackHandler(enabled = !confirmCancel && !confirmRemove && !reprocess, onBack = onDismiss)
+    val zoomGesture = Modifier.pointerInput(photo.id, comparisonMode) {
+        detectTransformGestures { _, drag, scaleChange, _ ->
+            val next = (zoom * scaleChange).coerceIn(1f, 5f)
+            val maxX = size.width * (next - 1f) / 2f
+            val maxY = size.height * (next - 1f) / 2f
+            pan = Offset((pan.x + drag.x).coerceIn(-maxX, maxX), (pan.y + drag.y).coerceIn(-maxY, maxY))
+            zoom = next
+        }
+    }
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = 48.dp).verticalScroll(rememberScrollState()).padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(photo.displayName, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 2)
                     TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
@@ -433,7 +453,7 @@ private fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences,
                 if (photo.state == "Ready") {
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("compare" to R.string.compare, "before" to R.string.before, "after" to R.string.after).forEach { (mode, label) ->
-                            FilterChip(selected = comparisonMode == mode, onClick = { comparisonMode = mode }, label = { Text(stringResource(label)) })
+                            FilterChip(selected = comparisonMode == mode, onClick = { comparisonMode = mode; zoom = 1f; pan = Offset.Zero }, label = { Text(stringResource(label)) })
                         }
                     }
                     if (comparisonMode == "compare") {
@@ -442,16 +462,22 @@ private fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences,
                                 Column(Modifier.weight(1f)) {
                                     Text(stringResource(if (isBefore) R.string.before else R.string.after), style = MaterialTheme.typography.titleSmall)
                                     PreviewImage(photo, cache, 1200, isBefore, Modifier.fillMaxWidth().aspectRatio(0.8f)
-                                        .clip(RoundedCornerShape(12.dp)).clickable { comparisonMode = if (isBefore) "before" else "after" }, ContentScale.Fit)
+                                        .clip(RoundedCornerShape(12.dp)).clickable { comparisonMode = if (isBefore) "before" else "after"; zoom = 1f; pan = Offset.Zero }.then(zoomGesture), ContentScale.Fit, zoom, pan)
                                 }
                             }
                         }
-                        Text(stringResource(R.string.compare_hint), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                        Text(stringResource(R.string.zoom_hint), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
                     } else {
                         val showBefore = comparisonMode == "before"
                         Text(stringResource(if (showBefore) R.string.before else R.string.after), style = MaterialTheme.typography.titleSmall)
                         PreviewImage(photo, cache, 1600, showBefore, Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 450.dp).aspectRatio(1f)
-                            .clip(RoundedCornerShape(12.dp)), ContentScale.Fit)
+                            .clip(RoundedCornerShape(12.dp)).then(zoomGesture), ContentScale.Fit, zoom, pan)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { zoom = (zoom / 1.5f).coerceAtLeast(1f); pan = Offset.Zero }, enabled = zoom > 1f) { Text("−") }
+                        Text(stringResource(R.string.zoom_level, (zoom * 100).toInt()))
+                        OutlinedButton(onClick = { zoom = (zoom * 1.5f).coerceAtMost(5f) }, enabled = zoom < 5f) { Text("+") }
+                        TextButton(onClick = { zoom = 1f; pan = Offset.Zero }, enabled = zoom > 1f) { Text(stringResource(R.string.zoom_reset)) }
                     }
                 } else {
                     Text(stringResource(R.string.before), style = MaterialTheme.typography.titleSmall)
@@ -529,7 +555,6 @@ private fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences,
                     }
                 }
             }
-        }
     }
     if (confirmRemove) AlertDialog(onDismissRequest = { confirmRemove = false },
         title = { Text(stringResource(R.string.remove_photo)) },
