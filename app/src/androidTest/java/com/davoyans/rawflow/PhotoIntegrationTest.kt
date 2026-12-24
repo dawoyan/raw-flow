@@ -120,6 +120,56 @@ class PhotoIntegrationTest {
         } finally { source.delete() }
     }
 
+    @Test fun zeroEditJpegRetainsFullResolutionPixelsAndOriginal() = runBlocking {
+        val source = File.createTempFile("zero-edit", ".jpg", context.cacheDir)
+        val output = File.createTempFile("zero-edit-output", ".jpg", context.cacheDir)
+        try {
+            val bitmap = Bitmap.createBitmap(4300, 1300, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bitmap)
+            val paint = android.graphics.Paint()
+            for (y in 0 until bitmap.height step 10) {
+                paint.color = Color.rgb((y / 5) % 256, (y / 7) % 256, (y / 3) % 256)
+                canvas.drawRect(0f, y.toFloat(), bitmap.width.toFloat(), (y + 10).toFloat(), paint)
+            }
+            source.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 94, it)) }
+            bitmap.recycle()
+            ExifInterface(source.path).apply {
+                setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
+                setLatLong(40.1, 44.5)
+                saveAttributes()
+            }
+            val originalBytes = source.readBytes()
+            val photo = Photo(sha256 = "zero", path = source.path, importedAt = 1, mime = "image/jpeg",
+                width = 4300, height = 1300, style = "Original", maxEdge = 1024)
+            val result = ImageProcessor().process(photo, output, keepGps = false) { }
+            assertEquals("1300,4300,0,0", result.analysis.split(",").takeLast(4).joinToString(","))
+            val sourceRegion = android.graphics.BitmapRegionDecoder.newInstance(source.path, false)!!
+            val outputRegion = android.graphics.BitmapRegionDecoder.newInstance(output.path, false)!!
+            try {
+                assertEquals(4300, outputRegion.width)
+                assertEquals(1300, outputRegion.height)
+                for (y in 0 until 1300 step 100) {
+                    val rect = android.graphics.Rect(0, y, 4300, minOf(1300, y + 100))
+                    val before = sourceRegion.decodeRegion(rect, null)!!
+                    val after = outputRegion.decodeRegion(rect, null)!!
+                    try {
+                        val beforePixels = IntArray(before.width * before.height)
+                        val afterPixels = IntArray(after.width * after.height)
+                        before.getPixels(beforePixels, 0, before.width, 0, 0, before.width, before.height)
+                        after.getPixels(afterPixels, 0, after.width, 0, 0, after.width, after.height)
+                        assertArrayEquals(beforePixels, afterPixels)
+                    } finally { before.recycle(); after.recycle() }
+                }
+            } finally { sourceRegion.recycle(); outputRegion.recycle() }
+            val outExif = ExifInterface(output.path)
+            assertNull(outExif.latLong)
+            assertEquals(ExifInterface.ORIENTATION_ROTATE_90, outExif.getAttributeInt(ExifInterface.TAG_ORIENTATION, 0))
+            assertArrayEquals(originalBytes, source.readBytes())
+            ImageProcessor().process(photo.copy(style = "Natural", strength = 0), output, keepGps = true) { }
+            assertArrayEquals(originalBytes, output.readBytes())
+        } finally { source.delete(); output.delete() }
+    }
+
     @Test fun exportRotatesPixelsAndDoesNotCopyGps() = runBlocking {
         val src = File.createTempFile("oriented", ".jpg", context.cacheDir)
         val out = File.createTempFile("processed", ".jpg", context.cacheDir)
