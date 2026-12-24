@@ -1,6 +1,6 @@
 # RawFlow Mobile
 
-Android 12+ photo import, local enhancement, and export for Sony camera and phone images. Application ID: `com.davoyans.rawflow`. Version 0.2.0 is a development preview pending Android build/device verification.
+Android 12+ photo import, local enhancement, and export for Sony camera and phone images. Application ID: `com.davoyans.rawflow`. Version 0.2.1 is a development preview pending device verification.
 
 ## Features
 
@@ -16,13 +16,9 @@ Android 12+ photo import, local enhancement, and export for Sony camera and phon
 
 ## Optional Gemma vision recommendations (experimental)
 
-The standard photo pipeline does not need a model. For optional on-device style recommendations:
+The standard photo pipeline does not need a model. To use optional on-device recommendations, select the existing `Documents/Shared/gemma-4-e2b.litertlm` in Settings. RawFlow retains read access through Android's document picker; it does not copy or delete the shared model. The expected file is 2,588,147,712 bytes. Disconnecting it in RawFlow does not affect other apps.
 
-1. Obtain the official **Gemma 3n E2B IT LiteRT preview** model from [Google on Hugging Face](https://huggingface.co/google/gemma-3n-E2B-it-litert-preview), accepting its model terms. Download `gemma-3n-E2B-it-int4.task` (3,136,226,711 bytes). Verify the SHA-256 against the source's file details before using it; this implementation pins `a7f544cfee68f579fabadb22aa9284faa4020a0f5358d0e15b49fdd4cefe4200` (the matching file fingerprint reported in public mirrors).
-2. In RawFlow Settings, choose **Import Gemma model** and select the local file. The model is copied with progress, checked against the pinned size and checksum, and stored privately. It can be removed from Settings. No model is bundled.
-3. Open a photo, tap **Suggest a style**, then review and optionally apply the suggestion. The model receives only an oriented, downscaled image and a narrow style-selection prompt. Invalid model responses are rejected rather than applied. The deterministic processor remains the only component that changes exported pixels.
-
-The Android runtime is pinned to MediaPipe Tasks GenAI 0.10.35 (Java API, to avoid changing the existing Kotlin build toolchain). See [the API source](https://github.com/google-ai-edge/mediapipe/tree/v0.10.35/mediapipe/tasks/java/com/google/mediapipe/tasks/genai/llminference). Gemma requires an ARM64 device with ample available RAM; CPU inference may be slow. MediaPipe's LLM API is in maintenance mode and needs future migration to LiteRT-LM. Model installation and inference have not been exercised on a device; native model/runtime bugs can still cause failure. All other functions work without importing a model.
+The model receives a downscaled image and suggests a style for your review. The app uses LiteRT-LM 0.19.1 on-device. Model access and inference still require testing on a compatible ARM64 device with sufficient memory. No model is bundled and the ordinary photo pipeline works without one.
 
 ## Build and test
 

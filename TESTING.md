@@ -1,6 +1,6 @@
-# RawFlow 0.2.0 verification
+# RawFlow 0.2.1 verification
 
-The source environment used for implementation did not have an Android SDK or installed Gradle. The Gradle wrapper download was blocked by network restrictions. Therefore no successful Android compiler, emulator, device, model, or release-signing test is claimed. The tests below are included for execution by CI or on the developer's machine.
+On 2026-12-24, the debug APK and instrumented test APK compiled, JVM tests passed, and all three instrumented tests passed on an Android 14 ARM64 emulator. Real camera files, a physical device, model inference and production signing remain unverified.
 
 ## Automated tests
 
@@ -32,6 +32,6 @@ Instrumented tests:
 - [ ] Verify notifications with permission granted and denied; open progress notification to reach library. Test Android foreground-service restrictions.
 - [ ] Compare 24/42/61 MP Sony JPEGs at each output limit, measure memory/time, inspect color and sharpness. Confirm long-edge/pixel budget and no upscaling.
 - [ ] Inspect exported JPEG with an independent EXIF/XMP/IPTC reader. Confirm GPS and other source metadata absent; capture time is deliberately retained in filename and MediaStore.
-- [ ] Install the correct official Gemma model on an appropriate phone; reject truncated/altered models, test cancellation and deletion. Verify inference works with airplane mode, produces a valid style, waits for user confirmation, and returns gracefully if unavailable. Test a low-memory/unsupported device.
+- [ ] Select the existing shared Gemma model on an appropriate phone; reject incomplete models and test cancellation and disconnection. Verify inference works with airplane mode, produces a valid style, waits for user confirmation, and returns gracefully if unavailable. Test a low-memory/unsupported device.
 - [ ] Verify app manifest permissions and signed release with the user's chosen production key.
 

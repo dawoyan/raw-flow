@@ -61,10 +61,10 @@
     <string name="remove_photo">Remove from library</string>
     <string name="remove_confirmation">Remove this entry and its private imported copy? Camera originals and exported photos are kept.</string>
     <string name="gemma_title">Gemma vision · Experimental</string>
-    <string name="gemma_info">Optional offline model. Download gemma-3n-E2B-it-int4.task from Google before importing it here (3.14 GB). Requires a compatible device with ample RAM. No model is bundled.</string>
-    <string name="gemma_installed">Local model installed</string>
-    <string name="gemma_install">Import Gemma model</string>
-    <string name="gemma_remove">Remove model</string>
+    <string name="gemma_info">Select the existing Documents/Shared/gemma-4-e2b.litertlm model. It stays shared with your other apps and requires a compatible device with ample RAM.</string>
+    <string name="gemma_installed">Shared model accessible</string>
+    <string name="gemma_install">Select shared Gemma</string>
+    <string name="gemma_remove">Disconnect shared model</string>
     <string name="gemma_advice">Ask the model for a style suggestion. Review it before applying.</string>
     <string name="gemma_suggest">Suggest a style</string>
     <string name="gemma_recommendation">Suggested style: %1$s</string>

@@ -61,10 +61,10 @@
     <string name="remove_photo">Удалить из медиатеки</string>
     <string name="remove_confirmation">Удалить запись и внутреннюю копию? Оригиналы камеры и экспортированные фото сохранятся.</string>
     <string name="gemma_title">Gemma Vision · Эксперимент</string>
-    <string name="gemma_info">Локальная модель. Сначала скачайте gemma-3n-E2B-it-int4.task от Google (3,14 ГБ), затем импортируйте. Требуется совместимое устройство с достаточной ОЗУ. Модель не встроена.</string>
-    <string name="gemma_installed">Локальная модель установлена</string>
-    <string name="gemma_install">Импорт модели Gemma</string>
-    <string name="gemma_remove">Удалить модель</string>
+    <string name="gemma_info">Выберите общую модель Documents/Shared/gemma-4-e2b.litertlm. Она доступна другим приложениям и требует совместимое устройство с достаточной ОЗУ.</string>
+    <string name="gemma_installed">Общая модель доступна</string>
+    <string name="gemma_install">Выбрать общую Gemma</string>
+    <string name="gemma_remove">Отключить общую модель</string>
     <string name="gemma_advice">Получите рекомендацию стиля. Проверьте её перед применением.</string>
     <string name="gemma_suggest">Предложить стиль</string>
     <string name="gemma_recommendation">Рекомендация: %1$s</string>
