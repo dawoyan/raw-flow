@@ -91,6 +91,22 @@ class PhotoIntegrationTest {
         } finally { learning.reset() }
     }
 
+    @Test fun selectedModelAliasUsesDescriptorAndCleansUp() {
+        val source = File.createTempFile("model-fixture", ".bin", context.cacheDir)
+        try {
+            source.writeText("model bytes")
+            android.os.ParcelFileDescriptor.open(source, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+                val alias = ModelFileAlias.create(context.cacheDir, descriptor.fd)
+                val link = alias.file
+                assertTrue(link.name.endsWith(".litertlm"))
+                assertEquals("model bytes", link.readText())
+                alias.close()
+                assertFalse(link.exists())
+                assertEquals("model bytes", source.readText())
+            }
+        } finally { source.delete() }
+    }
+
     @Test fun missingProcessedPhotoIsNotShownAsOriginal() = runBlocking {
         val source = File.createTempFile("before", ".jpg", context.cacheDir)
         try {

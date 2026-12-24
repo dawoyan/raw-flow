@@ -213,7 +213,10 @@ class GemmaAdvisor(private val app: RawFlowApp) {
                         val bytes = try { ByteArrayOutputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it); it.toByteArray() } } finally { bitmap.recycle() }
                         val descriptor = if (useDirect) null else app.contentResolver.openFileDescriptor(requireNotNull(uri), "r") ?: error("Cannot read shared model")
                         descriptor.use { fd ->
-                            val modelPath = if (useDirect) directModel.absolutePath else "/proc/self/fd/${requireNotNull(fd).fd}"
+                            val alias = if (useDirect) null else ModelFileAlias.create(app.cacheDir, requireNotNull(fd).fd)
+                            alias.use { modelAlias ->
+                            val modelPath = modelAlias?.file?.absolutePath ?: directModel.absolutePath
+                            if (modelAlias != null) log("Using temporary .litertlm link for selected model")
                             try {
                             tryGemmaBackends { label ->
                                 log("$label: starting engine initialization")
@@ -256,6 +259,7 @@ class GemmaAdvisor(private val app: RawFlowApp) {
                                 if (useDirect) throw e
                                 throw IllegalStateException("${e.message} To try direct access, open Settings, choose Use existing shared Gemma, and allow file access.", e)
                             }
+                            }
                         }
                     }
                 }
@@ -263,6 +267,19 @@ class GemmaAdvisor(private val app: RawFlowApp) {
             } catch (_: CancellationException) { _state.update { it.copy(busy = false, style = null) } }
             catch (e: Exception) { log("Inference failed: ${e.message ?: e.javaClass.simpleName}"); _state.update { it.copy(busy = false, error = e.message ?: "Gemma inference failed") } }
             catch (e: LinkageError) { _state.update { it.copy(busy = false, error = "Gemma runtime is unavailable on this device") } }
+        }
+    }
+}
+
+/** Link only the open descriptor; the model bytes remain in shared storage. */
+class ModelFileAlias private constructor(val file: java.io.File) : java.io.Closeable {
+    override fun close() { java.nio.file.Files.deleteIfExists(file.toPath()) }
+    companion object {
+        fun create(cacheDir: java.io.File, descriptor: Int): ModelFileAlias {
+            require(descriptor >= 0)
+            val path = java.io.File(cacheDir, "gemma-${java.util.UUID.randomUUID()}.litertlm")
+            android.system.Os.symlink("/proc/self/fd/$descriptor", path.absolutePath)
+            return ModelFileAlias(path)
         }
     }
 }

@@ -423,9 +423,9 @@ private fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences,
     var confirmCancel by remember { mutableStateOf(false) }
     var reprocess by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp)) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(photo.displayName, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 2)
                     TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
