@@ -1,55 +1,178 @@
 package com.davoyans.rawflow
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
-import androidx.exifinterface.media.ExifInterface
 import androidx.work.CoroutineWorker
+import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private class DeferredPhoto : Exception()
+private class CancelledPhoto : Exception()
+
 class QueueWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
-        val dao = (applicationContext as RawFlowApp).db.photos()
-        while (!isStopped) {
-            val photo = dao.next() ?: return Result.success()
-            dao.update(photo.copy(state = "Optimizing", error = null))
-            try {
-                val resolver = applicationContext.contentResolver
-                // A deterministic name makes a restart reuse the same MediaStore entry.
-                val filename = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date(photo.importedAt)) + "_${photo.id}.jpg"
-                val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                val selection = "${MediaStore.Images.Media.DISPLAY_NAME}=? AND ${MediaStore.Images.Media.RELATIVE_PATH}=?"
-                val relative = "${Environment.DIRECTORY_PICTURES}/RawFlow/"
-                val existing = resolver.query(collection, arrayOf(MediaStore.Images.Media._ID), selection, arrayOf(filename, relative), null)?.use {
-                    if (it.moveToFirst()) android.content.ContentUris.withAppendedId(collection, it.getLong(0)) else null
+    private val app = applicationContext as RawFlowApp
+    private val dao get() = app.db.photos()
+    private val resolver get() = app.contentResolver
+    private val notifications get() = requireNotNull(app.getSystemService(NotificationManager::class.java))
+    private val collection get() = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+    private val relative = "${Environment.DIRECTORY_PICTURES}/RawFlow/"
+
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        for (photo in dao.cancelledWithOutput()) {
+            deleteOutput(photo.outputUri)
+            dao.clearCancelledOutput(photo.id, photo.revision)
+        }
+        if (app.settings.values.value.paused) return@withContext Result.success()
+        if (dao.next() == null) return@withContext Result.success()
+        notifications.createNotificationChannel(
+            NotificationChannel(CHANNEL, app.getString(R.string.processing_channel), NotificationManager.IMPORTANCE_LOW)
+        )
+        // Android may forbid promotion from a background launch. Do not lose queued
+        // items: WorkManager still runs the normal constrained work when allowed.
+        var foreground = try {
+            setForeground(ForegroundInfo(NOTIFICATION_ID, notification(null, 0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC))
+            true
+        } catch (e: CancellationException) { throw e } catch (_: IllegalStateException) { false } catch (_: SecurityException) { false }
+
+        while (!app.settings.values.value.paused) {
+            currentCoroutineContext().ensureActive()
+            val photo = dao.next() ?: break
+            if (dao.markActive(photo.id, photo.revision, 0) == 0) continue
+            val temp = File(app.cacheDir, "output-${photo.id}-${photo.revision}.jpg")
+            var uri: Uri? = photo.outputUri?.let(Uri::parse)
+            suspend fun checkpoint(percent: Int) {
+                currentCoroutineContext().ensureActive()
+                val current = dao.byId(photo.id)
+                if (current?.state != "Optimizing" || current.revision != photo.revision) throw CancelledPhoto()
+                if (app.settings.values.value.paused) throw DeferredPhoto()
+                if (dao.markActive(photo.id, photo.revision, percent) == 0) throw CancelledPhoto()
+                if (foreground) {
+                    try { notifications.notify(NOTIFICATION_ID, notification(photo, percent)) }
+                    catch (_: SecurityException) { foreground = false }
                 }
-                val uri = existing ?: resolver.insert(collection, ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, filename); put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                    put(MediaStore.Images.Media.RELATIVE_PATH, relative); put(MediaStore.Images.Media.IS_PENDING, 1)
-                }) ?: error("Cannot create output")
-                // Work on a copy: strip GPS without touching the source or changing JPEG pixels.
-                val sanitized = File(applicationContext.cacheDir, "output-${photo.id}.jpg")
-                try {
-                    File(photo.path).copyTo(sanitized, overwrite = true)
-                    val exif = ExifInterface(sanitized.path)
-                    for (tag in GPS_TAGS) exif.setAttribute(tag, null)
-                    exif.saveAttributes()
-                    resolver.openOutputStream(uri, "wt")?.use { output -> sanitized.inputStream().use { it.copyTo(output) } } ?: error("Cannot write output")
-                    resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
-                    dao.update(photo.copy(state = "Ready", outputUri = uri.toString(), error = null))
-                } finally { sanitized.delete() }
+            }
+            try {
+                val processed = app.heavyWork.withLock { ImageProcessor().process(photo, temp, ::checkpoint) }
+                checkpoint(91)
+                // Reuse the reserved pending item after an interrupted job.
+                if (uri == null || !exists(uri!!)) {
+                    uri = findOwnedOutput(filename(photo)) ?: resolver.insert(collection, ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, filename(photo))
+                        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                        put(MediaStore.Images.Media.RELATIVE_PATH, relative)
+                        put(MediaStore.Images.Media.IS_PENDING, 1)
+                        put(MediaStore.Images.Media.DATE_TAKEN, photo.capturedAt.takeIf { it > 0 } ?: photo.importedAt)
+                    }) ?: error("Cannot create output")
+                    if (dao.reserveOutput(photo.id, photo.revision, uri.toString()) == 0) throw CancelledPhoto()
+                }
+                val destination = checkNotNull(uri)
+                resolver.openOutputStream(destination, "wt")?.use { output ->
+                    temp.inputStream().use { source ->
+                        val buffer = ByteArray(64 * 1024)
+                        var bytes = 0L
+                        var sinceCheck = 0
+                        while (true) {
+                            val n = source.read(buffer)
+                            if (n < 0) break
+                            output.write(buffer, 0, n)
+                            bytes += n
+                            sinceCheck += n
+                            if (sinceCheck >= 1024 * 1024) {
+                                checkpoint(92 + (bytes * 4 / temp.length().coerceAtLeast(1)).toInt().coerceAtMost(4))
+                                sinceCheck = 0
+                            }
+                        }
+                    }
+                } ?: error("Cannot write output")
+                checkpoint(97)
+                check(resolver.update(destination, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null) > 0) {
+                    "Cannot publish output"
+                }
+                if (dao.complete(photo.id, photo.revision, destination.toString(), processed.analysis) == 0) throw CancelledPhoto()
+            } catch (e: CancellationException) {
+                // System interruption preserves the reservation and private source for the next run.
+                throw e
+            } catch (_: DeferredPhoto) {
+                deleteOutput(uri?.toString())
+                dao.defer(photo.id, photo.revision)
+                break
+            } catch (_: StorageFull) {
+                deleteOutput(uri?.toString())
+                dao.defer(photo.id, photo.revision)
+                return@withContext Result.retry()
+            } catch (_: CancelledPhoto) {
+                deleteOutput(uri?.toString())
+                dao.clearCancelledOutput(photo.id, photo.revision)
             } catch (e: Exception) {
-                dao.update(photo.copy(state = "Failed", error = e.message ?: "Processing failed"))
+                deleteOutput(uri?.toString())
+                if (dao.fail(photo.id, photo.revision, e.message ?: app.getString(R.string.processing_failed)) == 0) {
+                    dao.clearCancelledOutput(photo.id, photo.revision)
+                }
+            } finally {
+                temp.delete()
             }
         }
-        return Result.retry()
+        Result.success()
     }
+
+    private fun notification(photo: Photo?, progress: Int): Notification {
+        val open = PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(app, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(app.getString(R.string.processing_channel))
+            .setContentText(photo?.displayName ?: app.getString(R.string.preparing))
+            .setProgress(100, progress, photo == null)
+            .setOnlyAlertOnce(true).setOngoing(true).setContentIntent(open).build()
+    }
+
+    private fun exists(uri: Uri): Boolean = runCatching {
+        resolver.query(uri, arrayOf(MediaStore.Images.Media._ID), null, null, null)?.use { it.moveToFirst() } == true
+    }.getOrDefault(false)
+
+    // Narrow lookup handles the crash window between MediaStore insert and Room reservation.
+    // Never overwrite a file created by another app.
+    private fun findOwnedOutput(filename: String): Uri? = runCatching {
+        val query = android.os.Bundle().apply {
+            putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION,
+                "${MediaStore.Images.Media.DISPLAY_NAME}=? AND ${MediaStore.Images.Media.RELATIVE_PATH}=? AND ${MediaStore.Images.Media.OWNER_PACKAGE_NAME}=?")
+            putStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(filename, relative, app.packageName))
+            putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+        }
+        resolver.query(collection, arrayOf(MediaStore.Images.Media._ID), query, null)?.use {
+            if (it.moveToFirst()) ContentUris.withAppendedId(collection, it.getLong(0)) else null
+        }
+    }.getOrNull()
+
+    private fun deleteOutput(value: String?) {
+        if (value != null) runCatching { resolver.delete(Uri.parse(value), null, null) }
+    }
+
     companion object {
-        private val GPS_TAGS = arrayOf(ExifInterface.TAG_GPS_LATITUDE, ExifInterface.TAG_GPS_LATITUDE_REF, ExifInterface.TAG_GPS_LONGITUDE, ExifInterface.TAG_GPS_LONGITUDE_REF, ExifInterface.TAG_GPS_ALTITUDE, ExifInterface.TAG_GPS_ALTITUDE_REF, ExifInterface.TAG_GPS_TIMESTAMP, ExifInterface.TAG_GPS_DATESTAMP, ExifInterface.TAG_GPS_PROCESSING_METHOD, ExifInterface.TAG_GPS_AREA_INFORMATION, ExifInterface.TAG_GPS_SPEED, ExifInterface.TAG_GPS_SPEED_REF, ExifInterface.TAG_GPS_TRACK, ExifInterface.TAG_GPS_TRACK_REF, ExifInterface.TAG_GPS_IMG_DIRECTION, ExifInterface.TAG_GPS_IMG_DIRECTION_REF, ExifInterface.TAG_GPS_DEST_LATITUDE, ExifInterface.TAG_GPS_DEST_LATITUDE_REF, ExifInterface.TAG_GPS_DEST_LONGITUDE, ExifInterface.TAG_GPS_DEST_LONGITUDE_REF, ExifInterface.TAG_GPS_DEST_BEARING, ExifInterface.TAG_GPS_DEST_BEARING_REF, ExifInterface.TAG_GPS_DEST_DISTANCE, ExifInterface.TAG_GPS_DEST_DISTANCE_REF, ExifInterface.TAG_GPS_SATELLITES, ExifInterface.TAG_GPS_STATUS, ExifInterface.TAG_GPS_MEASURE_MODE, ExifInterface.TAG_GPS_DOP, ExifInterface.TAG_GPS_MAP_DATUM, ExifInterface.TAG_GPS_DIFFERENTIAL, ExifInterface.TAG_GPS_VERSION_ID)
+        private const val CHANNEL = "rawflow_processing"
+        private const val NOTIFICATION_ID = 9231
     }
+}
+
+fun filename(photo: Photo): String {
+    val moment = Date(photo.capturedAt.takeIf { it > 0 } ?: photo.importedAt)
+    val date = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(moment)
+    val suffix = if (photo.revision > 0) "_r${photo.revision + 1}" else ""
+    return "${date}_${photo.sha256.take(10)}_${photo.id}$suffix.jpg"
 }

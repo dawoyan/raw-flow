@@ -1,0 +1,136 @@
+package com.davoyans.rawflow
+
+import android.graphics.Bitmap
+import android.graphics.ColorSpace
+import android.graphics.ImageDecoder
+import java.io.File
+import kotlin.math.*
+
+enum class Style { Natural, Vivid, Portrait, Mono, Original;
+    companion object {
+        fun from(value: String) = entries.firstOrNull { it.name == value } ?: Natural
+    }
+}
+
+data class ImageStats(val mean: Double, val low: Int, val high: Int, val clippedShadows: Double, val clippedHighlights: Double)
+data class Tone(val lift: Double, val contrast: Double, val saturation: Double, val mono: Boolean = false, val warmth: Double = 0.0)
+
+fun analyzeHistogram(histogram: IntArray): ImageStats {
+    require(histogram.size == 256 && histogram.all { it >= 0 })
+    val total = histogram.sumOf { it.toLong() }
+    require(total > 0)
+    fun percentile(p: Double): Int {
+        var cumulative = 0L
+        val target = ceil(total * p).toLong().coerceAtLeast(1)
+        for (i in histogram.indices) {
+            cumulative += histogram[i]
+            if (cumulative >= target) return i
+        }
+        return 255
+    }
+    return ImageStats(
+        mean = histogram.indices.sumOf { it.toLong() * histogram[it] }.toDouble() / total,
+        low = percentile(0.02),
+        high = percentile(0.98),
+        clippedShadows = histogram.take(5).sumOf { it.toLong() }.toDouble() / total,
+        clippedHighlights = histogram.takeLast(5).sumOf { it.toLong() }.toDouble() / total
+    )
+}
+
+fun toneFor(stats: ImageStats, style: Style): Tone {
+    if (style == Style.Original) return Tone(0.0, 1.0, 1.0)
+    // Bounded, scene-aware corrections. Avoid hard histogram stretching or forcing
+    // a naturally high-key/low-key photograph to middle gray.
+    val lift = ((125.0 - stats.mean) * 0.0025).coerceIn(-0.11, 0.16)
+    val range = stats.high - stats.low
+    val contrast = if (range < 24) 1.0 else (1.0 + (180 - range) * 0.0008).coerceIn(0.96, 1.12)
+    return when (style) {
+        Style.Natural -> Tone(lift, contrast, 1.04)
+        Style.Vivid -> Tone(lift, (contrast + 0.04).coerceAtMost(1.15), 1.20)
+        Style.Portrait -> Tone(lift + 0.025, (contrast - 0.04).coerceAtLeast(0.94), 0.98, warmth = 0.008)
+        Style.Mono -> Tone(lift, contrast, 0.0, mono = true)
+        Style.Original -> Tone(0.0, 1.0, 1.0)
+    }
+}
+
+fun correctedPixel(pixel: Int, tone: Tone): Int {
+    val r = (pixel ushr 16 and 255) / 255.0
+    val g = (pixel ushr 8 and 255) / 255.0
+    val b = (pixel and 255) / 255.0
+    val l = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    val target = (l + tone.lift * 4.0 * l * (1.0 - l) +
+        (tone.contrast - 1.0) * (l - 0.5) * 4.0 * l * (1.0 - l)).coerceIn(0.0, 1.0)
+    val effectiveSaturation = if (tone.mono) 0.0 else tone.saturation
+    fun channel(c: Double, warmth: Double): Int = ((target + (c - l) * effectiveSaturation +
+        warmth * 4.0 * l * (1.0 - l)).coerceIn(0.0, 1.0) * 255.0).roundToInt()
+    return (0xff shl 24) or (channel(r, tone.warmth) shl 16) or (channel(g, 0.0) shl 8) or channel(b, -tone.warmth)
+}
+
+fun targetDimensions(width: Int, height: Int, maxEdge: Int, maxPixels: Long = Long.MAX_VALUE): Pair<Int, Int> {
+    require(width > 0 && height > 0 && maxEdge > 0 && maxPixels > 0)
+    val scale = minOf(1.0, maxEdge.toDouble() / max(width, height), sqrt(maxPixels.toDouble() / (width.toDouble() * height)))
+    return (width * scale).roundToInt().coerceAtLeast(1) to (height * scale).roundToInt().coerceAtLeast(1)
+}
+
+fun boundedBitmap(source: ImageDecoder.Source, maxEdge: Int, mutable: Boolean = false, maxPixels: Long = Long.MAX_VALUE): Bitmap =
+    ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+        val (w, h) = targetDimensions(info.size.width, info.size.height, maxEdge, maxPixels)
+        decoder.setTargetSize(w, h)
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
+        if (mutable) decoder.setMutableRequired(true)
+        // Partial/corrupt input is not silently accepted.
+    }
+
+data class ProcessedImage(val analysis: String)
+
+class ImageProcessor {
+    suspend fun process(photo: Photo, output: File, checkpoint: suspend (Int) -> Unit): ProcessedImage {
+        checkpoint(5)
+        val file = File(photo.path)
+        require(file.isFile) { "Original private copy is missing" }
+        if ((file.parentFile?.usableSpace ?: 0L) < STORAGE_RESERVE) throw StorageFull()
+        val budget = (Runtime.getRuntime().maxMemory() / 12).coerceIn(2_000_000L, 24_000_000L)
+        val bitmap = boundedBitmap(ImageDecoder.createSource(file), photo.maxEdge.coerceIn(1024, 6144), true, budget)
+        try {
+            checkpoint(22)
+            val histogram = IntArray(256)
+            val row = IntArray(bitmap.width)
+            val step = ceil(max(bitmap.width, bitmap.height) / 256.0).toInt().coerceAtLeast(1)
+            for (y in 0 until bitmap.height step step) {
+                bitmap.getPixels(row, 0, bitmap.width, 0, y, bitmap.width, 1)
+                for (x in 0 until bitmap.width step step) {
+                    val c = row[x]
+                    val lum = (0.2126 * (c ushr 16 and 255) + 0.7152 * (c ushr 8 and 255) + 0.0722 * (c and 255)).roundToInt()
+                    histogram[lum]++
+                }
+            }
+            val stats = analyzeHistogram(histogram)
+            val style = Style.from(photo.style)
+            val tone = toneFor(stats, style)
+            checkpoint(30)
+            if (style != Style.Original) {
+                val progressStep = (bitmap.height / 12).coerceAtLeast(1)
+                for (y in 0 until bitmap.height) {
+                    if (y % progressStep == 0) checkpoint(30 + 45 * y / bitmap.height)
+                    bitmap.getPixels(row, 0, bitmap.width, 0, y, bitmap.width, 1)
+                    for (x in row.indices) row[x] = correctedPixel(row[x], tone)
+                    bitmap.setPixels(row, 0, bitmap.width, 0, y, bitmap.width, 1)
+                }
+            }
+            checkpoint(80)
+            output.outputStream().use {
+                check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) { "JPEG encoding failed" }
+                it.fd.sync()
+            }
+            // Encoding only pixels creates new JPEG data without copying source EXIF,
+            // GPS, XMP, maker notes or other private source metadata.
+            checkpoint(90)
+            return ProcessedImage(listOf(
+                stats.mean.roundToInt(), stats.low, stats.high,
+                (stats.clippedShadows * 100).roundToInt(), (stats.clippedHighlights * 100).roundToInt(),
+                bitmap.width, bitmap.height
+            ).joinToString(","))
+        } finally { bitmap.recycle() }
+    }
+}

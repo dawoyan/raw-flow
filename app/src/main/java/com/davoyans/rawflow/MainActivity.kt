@@ -1,106 +1,515 @@
 package com.davoyans.rawflow
 
+import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.graphics.BitmapFactory
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.lifecycleScope
-import androidx.work.ExistingWorkPolicy
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkManager
-import kotlinx.coroutines.Dispatchers
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.view.WindowCompat
+import androidx.core.content.IntentCompat
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.File
 
 class MainActivity : ComponentActivity() {
-    private var progress by mutableStateOf<String?>(null)
-    private val picker = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(100)) { import(it, false) }
+    private val app get() = application as RawFlowApp
+    private val picker = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(100)) { imports(it) }
+    private val files = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { imports(it) }
+    private val modelFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(app.gemma::install) }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val app = application as RawFlowApp
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContent {
             val photos by app.db.photos().observe().collectAsState(initial = emptyList())
-            MaterialTheme {
-                Column(Modifier.fillMaxSize().padding(16.dp)) {
-                    Text("RawFlow", style = MaterialTheme.typography.headlineMedium)
-                    Spacer(Modifier.height(12.dp))
-                    Button(onClick = { picker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, enabled = progress == null) { Text("Import photos") }
-                    progress?.let { Text(it); LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                    Text("Photos", style = MaterialTheme.typography.titleLarge)
-                    LazyColumn { items(photos, key = { it.id }) { photo ->
-                        Column(Modifier.fillMaxWidth().clickable(enabled = photo.outputUri != null) {
-                            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(photo.outputUri), "image/jpeg").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                        }.padding(vertical = 10.dp)) {
-                            Text("Photo ${photo.id} · ${photo.state}")
-                            Text(photo.error ?: if (photo.state == "Ready") "Unchanged JPEG copy (optimization not yet implemented)" else "Import date: ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(photo.importedAt))}", style = MaterialTheme.typography.bodySmall)
+            val preferences by app.settings.values.collectAsState()
+            val importing by app.importer.status.collectAsState()
+            val gemma by app.gemma.state.collectAsState()
+            val scope = rememberCoroutineScope()
+            val dark = isSystemInDarkTheme()
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+            MaterialTheme(colorScheme = if (dark) darkColorScheme(
+                primary = Color(0xFFFFB77D), onPrimary = Color(0xFF4A2608),
+                background = Color(0xFF111419), surface = Color(0xFF171C23),
+                surfaceVariant = Color(0xFF252C36), onSurface = Color(0xFFE4E9F2)
+            ) else lightColorScheme(
+                primary = Color(0xFF944717), onPrimary = Color.White,
+                background = Color(0xFFF5F6F8), surface = Color.White,
+                surfaceVariant = Color(0xFFE4E8EF), onSurface = Color(0xFF17212C)
+            )) {
+                LibraryScreen(
+                    photos, preferences, importing, app.thumbnails, gemma,
+                    onImport = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    onFiles = { files.launch(arrayOf("image/*")) },
+                    onChange = { app.settings.change(it.style, it.maxEdge, it.paused); if (!it.paused) app.schedule() },
+                    onCancel = { id -> scope.launch { app.db.photos().cancel(id); app.schedule() } },
+                    onRequeue = { photo, style, size ->
+                        scope.launch {
+                            if (app.db.photos().requeue(photo.id, style, size) > 0) app.schedule()
+                            else Toast.makeText(this@MainActivity, R.string.retry_later, Toast.LENGTH_SHORT).show()
                         }
-                    } }
-                }
+                    },
+                    onShare = ::share,
+                    onOpen = ::openOutput,
+                    onNotifications = ::requestNotifications,
+                    onResumeImports = app.importer::resumePending,
+                    onRemove = app.importer::remove,
+                    onGemmaInstall = { modelFile.launch(arrayOf("*/*")) },
+                    onGemmaRemove = app.gemma::remove,
+                    onGemmaCancel = app.gemma::cancel,
+                    onGemmaSuggest = app.gemma::suggest
+                )
             }
         }
-        schedule()
-        if (savedInstanceState == null) {
-            val uris = when (intent.action) {
-                Intent.ACTION_SEND -> listOfNotNull(intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
-                Intent.ACTION_SEND_MULTIPLE -> intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)?.toList().orEmpty()
-                else -> emptyList()
-            }
-            if (uris.isNotEmpty()) import(uris, true)
+        app.schedule()
+        app.importer.resumePending()
+        if (savedInstanceState == null) receive(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        receive(intent)
+    }
+
+    private fun receive(intent: Intent) {
+        val streams = when (intent.action) {
+            Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.toList().orEmpty()
+            else -> emptyList()
         }
+        val clip = if (intent.action in listOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) {
+            intent.clipData?.let { data -> (0 until data.itemCount).mapNotNull { data.getItemAt(it).uri } }.orEmpty()
+        } else emptyList()
+        imports((streams + clip).distinct())
     }
-    private fun schedule() {
-        WorkManager.getInstance(this).enqueueUniqueWork("rawflow-queue", ExistingWorkPolicy.APPEND_OR_REPLACE, OneTimeWorkRequestBuilder<QueueWorker>().build())
-    }
-    private fun import(uris: List<Uri>, finishAfter: Boolean) {
+
+    private fun imports(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        lifecycleScope.launch {
-            var added = 0; var failed = 0; var raw = 0; var small = false
-            val dao = (application as RawFlowApp).db.photos()
-            for ((index, uri) in uris.withIndex()) {
-                progress = "Copying ${index + 1} of ${uris.size}"
-                val result = withContext(Dispatchers.IO) {
-                    val temp = File.createTempFile("import-", ".tmp", filesDir)
-                    try {
-                        val type = contentResolver.getType(uri).orEmpty().lowercase()
-                        val name = contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }.orEmpty()
-                        if (name.endsWith(".arw", true) || type.contains("sony") || type.contains("raw")) return@withContext "raw"
-                        val hash = copyAndHash(contentResolver.openInputStream(uri) ?: error("Cannot open photo"), temp)
-                        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        BitmapFactory.decodeFile(temp.path, opts)
-                        if (opts.outWidth <= 0 || opts.outHeight <= 0) error("Unsupported or corrupt image")
-                        // The initial release only publishes JPEGs; avoid treating RAW previews as images.
-                        if (opts.outMimeType != "image/jpeg") error("Only JPEG is supported in this build")
-                        if (dao.byHash(hash) != null) return@withContext "duplicate"
-                        val dest = File(filesDir, "$hash.jpg")
-                        if (!temp.renameTo(dest)) error("Cannot save private copy")
-                        val id = dao.insert(Photo(sha256 = hash, path = dest.path, importedAt = System.currentTimeMillis()))
-                        if (id == -1L) return@withContext "duplicate"
-                        if (opts.outWidth.toLong() * opts.outHeight <= 2_100_000L) "small" else "added"
-                    } catch (e: Exception) { "failed" } finally { temp.delete() }
-                }
-                when (result) { "added" -> added++; "small" -> { added++; small = true }; "raw" -> raw++; "failed" -> failed++ }
-            }
-            schedule(); progress = null
-            val message = buildString { append("$added photos added"); if (raw > 0) append(". RAW is not supported yet"); if (failed > 0) append(". $failed could not be imported") }
-            Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
-            if (small && !getPreferences(MODE_PRIVATE).getBoolean("smallWarning", false)) {
-                getPreferences(MODE_PRIVATE).edit().putBoolean("smallWarning", true).apply()
-                Toast.makeText(this@MainActivity, "Small copy received. Set Image Size for Importing to Original in Imaging Edge Mobile.", Toast.LENGTH_LONG).show()
-            }
-            if (finishAfter) finish()
+        app.importer.submit(uris)
+        // Import continues in application scope if the Activity is recreated.
+        if (!getPreferences(MODE_PRIVATE).getBoolean("notificationPrompt", false)) {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("notificationPrompt", true).apply()
+            requestNotifications()
         }
     }
+
+    private fun requestNotifications() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun openOutput(photo: Photo) {
+        val uri = photo.outputUri?.let(Uri::parse) ?: return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "image/jpeg")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.no_viewer, Toast.LENGTH_SHORT).show()
+        } catch (_: SecurityException) {
+            Toast.makeText(this, R.string.output_unavailable, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun share(photo: Photo) {
+        val uri = photo.outputUri?.let(Uri::parse) ?: return
+        try {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "image/jpeg"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = android.content.ClipData.newRawUri("RawFlow", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(send, getString(R.string.share_photo)))
+        } catch (_: Exception) {
+            Toast.makeText(this, R.string.output_unavailable, Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+private val filters = listOf("All", "Ready", "Queue", "Failed", "Cancelled")
+private fun filterLabel(value: String): Int = when (value) {
+    "Ready" -> R.string.ready
+    "Queue" -> R.string.queue
+    "Failed" -> R.string.failed
+    "Cancelled" -> R.string.cancelled
+    else -> R.string.all
+}
+private fun stateLabel(value: String): Int = when (value) {
+    "Ready" -> R.string.ready
+    "Optimizing" -> R.string.optimizing
+    "Failed" -> R.string.failed
+    "Cancelled" -> R.string.cancelled
+    else -> R.string.waiting
+}
+private fun styleLabel(value: String): Int = when (value) {
+    "Vivid" -> R.string.vivid
+    "Portrait" -> R.string.portrait
+    "Mono" -> R.string.mono
+    "Original" -> R.string.original
+    else -> R.string.natural
+}
+
+@Composable
+private fun LibraryScreen(
+    photos: List<Photo>, prefs: Preferences, importing: ImportStatus, cache: ThumbnailCache, gemma: GemmaStatus,
+    onImport: () -> Unit, onFiles: () -> Unit, onChange: (Preferences) -> Unit,
+    onCancel: (Long) -> Unit, onRequeue: (Photo, String, Int) -> Unit,
+    onShare: (Photo) -> Unit, onOpen: (Photo) -> Unit, onNotifications: () -> Unit,
+    onResumeImports: () -> Unit, onRemove: (Photo) -> Unit, onGemmaInstall: () -> Unit, onGemmaRemove: () -> Unit,
+    onGemmaCancel: () -> Unit, onGemmaSuggest: (Photo) -> Unit
+) {
+    var filter by rememberSaveable { mutableStateOf("All") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var newest by rememberSaveable { mutableStateOf(true) }
+    var settings by rememberSaveable { mutableStateOf(false) }
+    var selected by rememberSaveable { mutableStateOf<Long?>(null) }
+    val waiting = photos.count { it.active }
+    val ready = photos.count { it.state == "Ready" }
+    val visible = remember(photos, filter, query, newest) {
+        photos.filter { photo ->
+            (filter == "All" || (filter == "Queue" && photo.active) || photo.state == filter)
+                && (query.isBlank() || photo.displayName.contains(query.trim(), ignoreCase = true))
+        }.let { if (newest) it else it.reversed() }
+    }
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(52.dp).clip(RoundedCornerShape(15.dp)).background(Color(0xFF101720))) {
+                    Image(painterResource(R.drawable.ic_camera_foreground), null, Modifier.fillMaxSize())
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("RawFlow", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.library), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton(onClick = { settings = true }) { Text(stringResource(R.string.settings)) }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onImport, modifier = Modifier.weight(1f), enabled = !importing.running) {
+                    Text(stringResource(R.string.import_photos))
+                }
+                OutlinedButton(onClick = onFiles, enabled = !importing.running) { Text(stringResource(R.string.browse_files)) }
+            }
+            Card(Modifier.fillMaxWidth().padding(vertical = 10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.queue_summary, ready, waiting), style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(if (prefs.paused) R.string.queue_paused else R.string.local_only),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = { onChange(prefs.copy(paused = !prefs.paused)) }) {
+                        Text(stringResource(if (prefs.paused) R.string.resume else R.string.pause))
+                    }
+                }
+                photos.firstOrNull { it.state == "Optimizing" }?.let {
+                    LinearProgressIndicator(progress = { it.progress / 100f }, modifier = Modifier.fillMaxWidth())
+                }
+            }
+            if (importing.running || importing.total > 0) {
+                Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                    Text(if (importing.running) stringResource(R.string.importing, importing.done, importing.total)
+                        else stringResource(R.string.import_report, importing.added, importing.duplicates, importing.failed, importing.raw),
+                        style = MaterialTheme.typography.bodySmall)
+                    if (importing.running) LinearProgressIndicator(progress = {
+                        importing.done.toFloat() / importing.total.coerceAtLeast(1)
+                    }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                    if (importing.storageLow) {
+                        Text(stringResource(R.string.storage_low), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        if (!importing.running) TextButton(onClick = onResumeImports) { Text(stringResource(R.string.retry)) }
+                    }
+                    if (importing.small && !importing.running) Text(stringResource(R.string.small_warning), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            OutlinedTextField(
+                value = query, onValueChange = { query = it }, singleLine = true,
+                modifier = Modifier.fillMaxWidth(), placeholder = { Text(stringResource(R.string.search)) },
+                trailingIcon = { if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text("×") } },
+                shape = RoundedCornerShape(14.dp)
+            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    filters.forEach { value ->
+                        FilterChip(selected = filter == value, onClick = { filter = value }, label = { Text(stringResource(filterLabel(value))) })
+                    }
+                }
+                TextButton(onClick = { newest = !newest }) {
+                    Text(stringResource(if (newest) R.string.newest else R.string.oldest))
+                }
+            }
+            if (visible.isEmpty()) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(20.dp)) {
+                        Image(painterResource(R.drawable.ic_camera_foreground), null, Modifier.size(90.dp))
+                        Text(stringResource(if (photos.isEmpty()) R.string.empty_library else R.string.no_matches),
+                            style = MaterialTheme.typography.titleMedium)
+                        if (photos.isEmpty()) Text(stringResource(R.string.empty_hint),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(150.dp),
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp)
+                ) {
+                    items(visible, key = { it.id }) { photo ->
+                        PhotoCard(photo, cache) { selected = photo.id }
+                    }
+                }
+            }
+        }
+    }
+    photos.firstOrNull { it.id == selected }?.let { photo ->
+        PhotoViewer(photo, cache, prefs, gemma, onDismiss = { selected = null }, onCancel = { onCancel(photo.id) },
+            onRequeue = { style, edge -> onRequeue(photo, style, edge) },
+            onShare = { onShare(photo) }, onOpen = { onOpen(photo) },
+            onRemove = { onRemove(photo); selected = null },
+            onSuggest = { onGemmaSuggest(photo) }, onGemmaCancel = onGemmaCancel)
+    }
+    if (settings) SettingsDialog(prefs, gemma, onChange, { settings = false }, onNotifications, onGemmaInstall, onGemmaRemove, onGemmaCancel)
+}
+
+@Composable
+private fun PhotoCard(photo: Photo, cache: ThumbnailCache, onClick: () -> Unit) {
+    Card(onClick = onClick, shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1.24f)) {
+            PreviewImage(photo, cache, 400, false, Modifier.fillMaxSize(), ContentScale.Crop)
+            Surface(
+                Modifier.align(Alignment.BottomStart).padding(7.dp),
+                color = when (photo.state) {
+                    "Ready" -> Color(0xDF234B36)
+                    "Failed" -> Color(0xE071302D)
+                    "Optimizing" -> Color(0xDF8E501D)
+                    else -> Color(0xD917202D)
+                }, shape = RoundedCornerShape(6.dp)
+            ) {
+                Text(stringResource(stateLabel(photo.state)), color = Color.White,
+                    style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp))
+            }
+            if (photo.state == "Optimizing") LinearProgressIndicator(progress = { photo.progress / 100f },
+                modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter))
+        }
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
+            Text(photo.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+            val format = if (photo.mime == "image/jpeg") "JPEG" else "HEIF"
+            Text(if (photo.width > 0) "$format · ${photo.width} × ${photo.height}" else format,
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun PreviewImage(photo: Photo, cache: ThumbnailCache, edge: Int, original: Boolean, modifier: Modifier, scale: ContentScale) {
+    val showOutput = photo.state == "Ready" && !original
+    key(photo.id, photo.revision, original, showOutput, photo.outputUri, edge) {
+        var loaded by remember { mutableStateOf(false) }
+        val bitmap by produceState<Bitmap?>(null) {
+            value = cache.load(photo, edge, original)
+            loaded = true
+        }
+        Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+            val image = bitmap
+            if (image != null) {
+                Image(image.asImageBitmap(), contentDescription = photo.displayName, modifier = Modifier.fillMaxSize(), contentScale = scale)
+            } else if (loaded) {
+                Text(stringResource(R.string.preview_unavailable), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
+            } else {
+                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences, gemma: GemmaStatus, onDismiss: () -> Unit,
+                        onCancel: () -> Unit, onRequeue: (String, Int) -> Unit, onShare: () -> Unit, onOpen: () -> Unit,
+                        onRemove: () -> Unit, onSuggest: () -> Unit, onGemmaCancel: () -> Unit) {
+    var original by rememberSaveable(photo.id) { mutableStateOf(false) }
+    var confirmCancel by remember { mutableStateOf(false) }
+    var reprocess by remember { mutableStateOf(false) }
+    var confirmRemove by remember { mutableStateOf(false) }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(photo.displayName, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 2)
+                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
+                }
+                PreviewImage(photo, cache, 1600, original, Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 450.dp).aspectRatio(1f)
+                    .clip(RoundedCornerShape(12.dp)), ContentScale.Fit)
+                if (photo.state == "Ready") {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = original, onClick = { original = true }, label = { Text(stringResource(R.string.original)) })
+                        FilterChip(selected = !original, onClick = { original = false }, label = { Text(stringResource(R.string.output)) })
+                    }
+                }
+                Text(stringResource(stateLabel(photo.state)), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.style_setting) + ": " + stringResource(styleLabel(photo.style)))
+                if (photo.width > 0) Text("${photo.width} × ${photo.height}")
+                photo.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (photo.state == "Ready" && photo.analysis.isBlank()) {
+                    Text(stringResource(R.string.legacy_copy), style = MaterialTheme.typography.bodySmall)
+                }
+                val stats = photo.analysis.split(",").mapNotNull { it.toIntOrNull() }
+                if (stats.size == 7) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(stringResource(R.string.analysis), fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.analysis_brightness, stats[0], stats[1], stats[2]), style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.analysis_clipping, stats[3], stats[4]), style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.analysis_export, stats[5], stats[6]), style = MaterialTheme.typography.bodyMedium)
+                }
+                Spacer(Modifier.height(12.dp))
+                if (photo.active) {
+                    if (photo.state == "Optimizing") LinearProgressIndicator(progress = { photo.progress / 100f }, modifier = Modifier.fillMaxWidth())
+                    OutlinedButton(onClick = { confirmCancel = true }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.cancel_processing)) }
+                } else {
+                    if (photo.state == "Ready") {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onShare, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.share_photo)) }
+                            OutlinedButton(onClick = onOpen, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.open_photo)) }
+                        }
+                    }
+                    OutlinedButton(onClick = { reprocess = true }, modifier = Modifier.fillMaxWidth(),
+                        enabled = photo.state != "Cancelled" || photo.outputUri == null) {
+                        Text(stringResource(if (photo.state == "Ready") R.string.reprocess else R.string.retry))
+                    }
+                    if (gemma.modelInstalled) {
+                        HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                        Text(stringResource(R.string.gemma_title), style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(R.string.gemma_advice), style = MaterialTheme.typography.bodySmall)
+                        if (gemma.busy && gemma.photoId == photo.id && !gemma.copying) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                            TextButton(onClick = onGemmaCancel) { Text(stringResource(R.string.cancel_processing)) }
+                        } else {
+                            OutlinedButton(onClick = onSuggest, enabled = !gemma.busy) { Text(stringResource(R.string.gemma_suggest)) }
+                        }
+                        if (gemma.photoId == photo.id) {
+                            gemma.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                            gemma.style?.let { suggested ->
+                                Text(stringResource(R.string.gemma_recommendation, stringResource(styleLabel(suggested))))
+                                Button(onClick = { onRequeue(suggested, prefs.maxEdge) }, enabled = !gemma.busy && (photo.state != "Cancelled" || photo.outputUri == null)) {
+                                    Text(stringResource(R.string.gemma_apply))
+                                }
+                            }
+                        }
+                    }
+                    TextButton(onClick = { confirmRemove = true }, enabled = !gemma.busy && (photo.state != "Cancelled" || photo.outputUri == null)) {
+                        Text(stringResource(R.string.remove_photo), color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+    }
+    if (confirmRemove) AlertDialog(onDismissRequest = { confirmRemove = false },
+        title = { Text(stringResource(R.string.remove_photo)) },
+        text = { Text(stringResource(R.string.remove_confirmation)) },
+        confirmButton = { TextButton(onClick = { confirmRemove = false; onRemove() }) { Text(stringResource(R.string.remove_photo)) } },
+        dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text(stringResource(R.string.close)) } })
+    if (confirmCancel) AlertDialog(onDismissRequest = { confirmCancel = false },
+        title = { Text(stringResource(R.string.cancel_processing)) }, text = { Text(stringResource(R.string.cancel_confirmation)) },
+        confirmButton = { TextButton(onClick = { onCancel(); confirmCancel = false }) { Text(stringResource(R.string.cancel_processing)) } },
+        dismissButton = { TextButton(onClick = { confirmCancel = false }) { Text(stringResource(R.string.close)) } })
+    if (reprocess) {
+        var style by remember { mutableStateOf(prefs.style) }
+        var edge by remember { mutableStateOf(prefs.maxEdge) }
+        AlertDialog(onDismissRequest = { reprocess = false },
+            title = { Text(stringResource(R.string.processing_settings)) },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) { StyleOptions(style, edge, { style = it }, { edge = it }) } },
+            confirmButton = { TextButton(onClick = { onRequeue(style, edge); reprocess = false; original = false }) { Text(stringResource(R.string.process)) } },
+            dismissButton = { TextButton(onClick = { reprocess = false }) { Text(stringResource(R.string.close)) } })
+    }
+}
+
+@Composable
+private fun StyleOptions(style: String, edge: Int, onStyle: (String) -> Unit, onEdge: (Int) -> Unit) {
+    Text(stringResource(R.string.style_setting), fontWeight = FontWeight.SemiBold)
+    Style.entries.forEach { s ->
+        Row(Modifier.fillMaxWidth().clickable { onStyle(s.name) }, verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected = style == s.name, onClick = { onStyle(s.name) })
+            Text(stringResource(styleLabel(s.name)))
+        }
+    }
+    Text(stringResource(R.string.output_size), fontWeight = FontWeight.SemiBold)
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(2048, 4096, 6144).forEach { size ->
+            FilterChip(selected = edge == size, onClick = { onEdge(size) }, label = { Text("${size / 1024}K") })
+        }
+    }
+}
+
+@Composable
+private fun SettingsDialog(prefs: Preferences, gemma: GemmaStatus, onChange: (Preferences) -> Unit, onDismiss: () -> Unit,
+                           onNotifications: () -> Unit, onGemmaInstall: () -> Unit, onGemmaRemove: () -> Unit, onGemmaCancel: () -> Unit) {
+    var style by remember { mutableStateOf(prefs.style) }
+    var edge by remember { mutableStateOf(prefs.maxEdge) }
+    AlertDialog(onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.settings)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                StyleOptions(style, edge, { style = it }, { edge = it })
+                Spacer(Modifier.height(12.dp))
+                Text(stringResource(R.string.privacy_info), style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = onNotifications) { Text(stringResource(R.string.enable_notifications)) }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                Text(stringResource(R.string.gemma_title), fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.gemma_info), style = MaterialTheme.typography.bodySmall)
+                if (gemma.busy && gemma.copying) {
+                    LinearProgressIndicator(progress = { gemma.progress / 100f }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                    TextButton(onClick = onGemmaCancel) { Text(stringResource(R.string.cancel_processing)) }
+                } else if (gemma.modelInstalled) {
+                    Text(stringResource(R.string.gemma_installed))
+                    if (gemma.checksum.isNotBlank()) Text("SHA-256: ${gemma.checksum}", style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = onGemmaRemove, enabled = !gemma.busy) { Text(stringResource(R.string.gemma_remove)) }
+                } else {
+                    OutlinedButton(onClick = onGemmaInstall, enabled = !gemma.busy) { Text(stringResource(R.string.gemma_install)) }
+                }
+                if (gemma.photoId == null) gemma.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onChange(prefs.copy(style = style, maxEdge = edge)); onDismiss() }) { Text(stringResource(R.string.save)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } })
 }

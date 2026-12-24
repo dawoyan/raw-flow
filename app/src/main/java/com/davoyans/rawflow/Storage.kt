@@ -1,33 +1,154 @@
 package com.davoyans.rawflow
 
 import android.app.Application
+import android.content.Context
 import androidx.room.*
-import kotlinx.coroutines.flow.Flow
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.work.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
 
 @Entity(indices = [Index(value = ["sha256"], unique = true)])
-data class Photo(@PrimaryKey(autoGenerate = true) val id: Long = 0, val sha256: String, val path: String, val importedAt: Long, val state: String = "Waiting", val outputUri: String? = null, val error: String? = null)
-@Dao interface PhotoDao {
-    @Query("SELECT * FROM Photo ORDER BY importedAt DESC") fun observe(): Flow<List<Photo>>
-    @Query("SELECT * FROM Photo WHERE state IN ('Waiting', 'Optimizing') ORDER BY id LIMIT 1") suspend fun next(): Photo?
-    @Query("SELECT * FROM Photo WHERE sha256 = :hash LIMIT 1") suspend fun byHash(hash: String): Photo?
-    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insert(photo: Photo): Long
-    @Update suspend fun update(photo: Photo)
-}
-@Database(entities = [Photo::class], version = 1, exportSchema = false)
-abstract class AppDatabase : RoomDatabase() { abstract fun photos(): PhotoDao }
-class RawFlowApp : Application() {
-    val db by lazy { Room.databaseBuilder(this, AppDatabase::class.java, "rawflow.db").build() }
+data class Photo(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val sha256: String,
+    val path: String,
+    val importedAt: Long,
+    val state: String = "Waiting",
+    val outputUri: String? = null,
+    val error: String? = null,
+    @ColumnInfo(defaultValue = "''") val name: String = "",
+    @ColumnInfo(defaultValue = "'image/jpeg'") val mime: String = "image/jpeg",
+    @ColumnInfo(defaultValue = "0") val width: Int = 0,
+    @ColumnInfo(defaultValue = "0") val height: Int = 0,
+    @ColumnInfo(defaultValue = "0") val capturedAt: Long = 0,
+    @ColumnInfo(defaultValue = "'Natural'") val style: String = "Natural",
+    @ColumnInfo(defaultValue = "4096") val maxEdge: Int = 4096,
+    @ColumnInfo(defaultValue = "0") val progress: Int = 0,
+    @ColumnInfo(defaultValue = "''") val analysis: String = "",
+    @ColumnInfo(defaultValue = "0") val revision: Int = 0
+) {
+    val displayName: String get() = name.ifBlank { "Photo $id" }
+    val active: Boolean get() = state == "Waiting" || state == "Optimizing"
 }
 
+@Dao
+interface PhotoDao {
+    @Query("SELECT * FROM Photo ORDER BY importedAt DESC, id DESC") fun observe(): Flow<List<Photo>>
+    @Query("SELECT * FROM Photo WHERE state IN ('Waiting', 'Optimizing') ORDER BY id LIMIT 1") suspend fun next(): Photo?
+    @Query("SELECT * FROM Photo WHERE id = :id") suspend fun byId(id: Long): Photo?
+    @Query("SELECT * FROM Photo WHERE sha256 = :hash LIMIT 1") suspend fun byHash(hash: String): Photo?
+    @Query("SELECT path FROM Photo") suspend fun paths(): List<String>
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insert(photo: Photo): Long
+    @Update suspend fun update(photo: Photo)
+    @Query("UPDATE Photo SET state = 'Optimizing', progress = :progress, error = NULL WHERE id = :id AND revision = :revision AND state IN ('Waiting', 'Optimizing')")
+    suspend fun markActive(id: Long, revision: Int, progress: Int): Int
+    @Query("UPDATE Photo SET outputUri = :uri WHERE id = :id AND revision = :revision AND state = 'Optimizing'")
+    suspend fun reserveOutput(id: Long, revision: Int, uri: String): Int
+    @Query("UPDATE Photo SET state = 'Ready', progress = 100, outputUri = :uri, analysis = :analysis, error = NULL WHERE id = :id AND revision = :revision AND state = 'Optimizing'")
+    suspend fun complete(id: Long, revision: Int, uri: String, analysis: String): Int
+    @Query("UPDATE Photo SET state = 'Failed', progress = 0, outputUri = NULL, error = :error WHERE id = :id AND revision = :revision AND state IN ('Waiting', 'Optimizing')")
+    suspend fun fail(id: Long, revision: Int, error: String): Int
+    @Query("UPDATE Photo SET state = 'Waiting', progress = 0, outputUri = NULL WHERE id = :id AND revision = :revision AND state = 'Optimizing'")
+    suspend fun defer(id: Long, revision: Int): Int
+    @Query("UPDATE Photo SET state = 'Cancelled', progress = 0, error = NULL WHERE id = :id AND state IN ('Waiting', 'Optimizing')")
+    suspend fun cancel(id: Long): Int
+    @Query("UPDATE Photo SET outputUri = NULL WHERE id = :id AND revision = :revision AND state = 'Cancelled'")
+    suspend fun clearCancelledOutput(id: Long, revision: Int): Int
+    @Query("UPDATE Photo SET state = 'Waiting', revision = revision + 1, progress = 0, error = NULL, outputUri = NULL, analysis = '', style = :style, maxEdge = :maxEdge WHERE id = :id AND state IN ('Failed', 'Cancelled', 'Ready') AND (state != 'Cancelled' OR outputUri IS NULL)")
+    suspend fun requeue(id: Long, style: String, maxEdge: Int): Int
+    @Query("DELETE FROM Photo WHERE id = :id AND state IN ('Ready', 'Failed', 'Cancelled') AND (state != 'Cancelled' OR outputUri IS NULL)")
+    suspend fun removeInactive(id: Long): Int
+    @Query("SELECT * FROM Photo WHERE state = 'Cancelled' AND outputUri IS NOT NULL")
+    suspend fun cancelledWithOutput(): List<Photo>
+}
+
+@Database(entities = [Photo::class], version = 2, exportSchema = false)
+abstract class AppDatabase : RoomDatabase() {
+    abstract fun photos(): PhotoDao
+}
+
+val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Photo ADD COLUMN name TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE Photo ADD COLUMN mime TEXT NOT NULL DEFAULT 'image/jpeg'")
+        db.execSQL("ALTER TABLE Photo ADD COLUMN width INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE Photo ADD COLUMN height INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE Photo ADD COLUMN capturedAt INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE Photo ADD COLUMN style TEXT NOT NULL DEFAULT 'Natural'")
+        db.execSQL("ALTER TABLE Photo ADD COLUMN maxEdge INTEGER NOT NULL DEFAULT 4096")
+        db.execSQL("ALTER TABLE Photo ADD COLUMN progress INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE Photo ADD COLUMN analysis TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE Photo ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+class RawFlowApp : Application() {
+    val db by lazy {
+        Room.databaseBuilder(this, AppDatabase::class.java, "rawflow.db")
+            .addMigrations(MIGRATION_1_2).build()
+    }
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val settings by lazy { FlowSettings(this) }
+    val importer by lazy { PhotoImporter(this) }
+    val thumbnails by lazy { ThumbnailCache(this) }
+    val heavyWork = kotlinx.coroutines.sync.Mutex()
+    val gemma by lazy { GemmaAdvisor(this) }
+
+    fun schedule() {
+        WorkManager.getInstance(this).enqueueUniqueWork(
+            "rawflow-queue", ExistingWorkPolicy.APPEND_OR_REPLACE,
+            OneTimeWorkRequestBuilder<QueueWorker>()
+                .setConstraints(Constraints.Builder().setRequiresStorageNotLow(true).build())
+                .build()
+        )
+    }
+}
+
+data class Preferences(val style: String = "Natural", val maxEdge: Int = 4096, val paused: Boolean = false)
+
+class FlowSettings(context: Context) {
+    private val prefs = context.getSharedPreferences("rawflow_settings", Context.MODE_PRIVATE)
+    private val _values = MutableStateFlow(Preferences(
+        prefs.getString("style", "Natural") ?: "Natural",
+        prefs.getInt("maxEdge", 4096),
+        prefs.getBoolean("paused", false)
+    ))
+    val values = _values.asStateFlow()
+    fun change(style: String = values.value.style, maxEdge: Int = values.value.maxEdge, paused: Boolean = values.value.paused) {
+        _values.value = Preferences(style, maxEdge, paused)
+        prefs.edit().putString("style", style).putInt("maxEdge", maxEdge).putBoolean("paused", paused).apply()
+    }
+}
+
+class StorageFull : java.io.IOException("Not enough free storage")
+const val STORAGE_RESERVE = 64L * 1024 * 1024
+
 /** Streams without loading a full camera image into memory. */
-fun copyAndHash(input: InputStream, destination: File): String {
+fun copyAndHash(input: InputStream, destination: File, checkpoint: () -> Unit = {}): String {
     val digest = MessageDigest.getInstance("SHA-256")
-    input.use { source -> destination.outputStream().use { target ->
-        val buffer = ByteArray(64 * 1024)
-        while (true) { val n = source.read(buffer); if (n < 0) break; digest.update(buffer, 0, n); target.write(buffer, 0, n) }
-    } }
+    input.use { source ->
+        destination.outputStream().use { target ->
+            val buffer = ByteArray(64 * 1024)
+            var sinceCheck = 0
+            while (true) {
+                val n = source.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+                target.write(buffer, 0, n)
+                sinceCheck += n
+                if (sinceCheck >= 1024 * 1024) {
+                    checkpoint()
+                    sinceCheck = 0
+                }
+            }
+            checkpoint()
+            target.fd.sync()
+        }
+    }
     return digest.digest().joinToString("") { "%02x".format(it) }
 }
