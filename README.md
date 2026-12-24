@@ -4,7 +4,7 @@ Android 12+ photo import, local enhancement, and export for Sony camera and phon
 
 ## Features
 
-- Import JPEG and HEIF photos with Photo Picker, the document browser, or the Android share sheet. The app never modifies a source photo.
+- Import JPEG and HEIF photos with Photo Picker, the document browser, or the Android share sheet. A source photo changes only when you choose to replace it.
 - SHA-256 deduplication, streamed private copies, a persisted pending-import journal, and a Room processing queue with an in-place migration from the original preview.
 - Responsive thumbnail grid, lazy memory-bounded preview decoding, EXIF orientation handling, filename search, status filters, sorting, enlarged original/output comparison, share/open, retry, and remove-from-library confirmation. Removing an entry retains camera originals and exported photos.
 - Optional local preference learning from Before/After feedback adjusts future correction strength for photos with similar brightness and the same style. It only reduces strength, can be reset, and does not retrain Gemma.
