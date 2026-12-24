@@ -72,4 +72,7 @@
     <string name="removing">Удаление</string>
     <string name="keep_gps">Сохранять геолокацию в экспортированных фото</string>
     <string name="import_date">Дата импорта</string>
+    <string name="bright">Светлый</string>
+    <string name="strength">Интенсивность: %1$d%%</string>
+    <string name="no_correction">Коррекция не требуется</string>
 </resources>

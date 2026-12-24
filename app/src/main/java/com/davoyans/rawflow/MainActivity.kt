@@ -81,11 +81,11 @@ class MainActivity : ComponentActivity() {
                     photos, preferences, importing, app.thumbnails, gemma,
                     onImport = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     onFiles = { files.launch(arrayOf("image/*")) },
-                    onChange = { app.settings.change(it.style, it.maxEdge, it.paused, it.keepGps); if (!it.paused) app.schedule() },
+                    onChange = { app.settings.change(it.style, it.maxEdge, it.paused, it.keepGps, it.strength); if (!it.paused) app.schedule() },
                     onCancel = { id -> scope.launch { app.db.photos().cancel(id); app.schedule() } },
-                    onRequeue = { photo, style, size ->
+                    onRequeue = { photo, style, strength ->
                         scope.launch {
-                            if (app.db.photos().requeue(photo.id, style, size) > 0) app.schedule()
+                            if (app.db.photos().requeue(photo.id, style, photo.maxEdge, strength) > 0) app.schedule()
                             else Toast.makeText(this@MainActivity, R.string.retry_later, Toast.LENGTH_SHORT).show()
                         }
                     },
@@ -185,6 +185,7 @@ private fun stateLabel(value: String): Int = when (value) {
     else -> R.string.waiting
 }
 private fun styleLabel(value: String): Int = when (value) {
+    "Bright" -> R.string.bright
     "Vivid" -> R.string.vivid
     "Portrait" -> R.string.portrait
     "Mono" -> R.string.mono
@@ -306,7 +307,7 @@ private fun LibraryScreen(
     }
     photos.firstOrNull { it.id == selected }?.let { photo ->
         PhotoViewer(photo, cache, prefs, gemma, onDismiss = { selected = null }, onCancel = { onCancel(photo.id) },
-            onRequeue = { style, edge -> onRequeue(photo, style, edge) },
+            onRequeue = { style, strength -> onRequeue(photo, style, strength) },
             onShare = { onShare(photo) }, onOpen = { onOpen(photo) },
             onRemove = { onRemove(photo); selected = null },
             onSuggest = { onGemmaSuggest(photo) }, onGemmaCancel = onGemmaCancel)
@@ -398,7 +399,8 @@ private fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences,
                     Text(stringResource(R.string.legacy_copy), style = MaterialTheme.typography.bodySmall)
                 }
                 val stats = photo.analysis.split(",").mapNotNull { it.toIntOrNull() }
-                if (stats.size == 7) {
+                if (stats.size >= 7) {
+                    if (stats.getOrNull(7) == 0) Text(stringResource(R.string.no_correction), style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(10.dp))
                     Text(stringResource(R.string.analysis), fontWeight = FontWeight.SemiBold)
                     Text(stringResource(R.string.analysis_brightness, stats[0], stats[1], stats[2]), style = MaterialTheme.typography.bodyMedium)
@@ -436,7 +438,7 @@ private fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences,
                             gemma.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                             gemma.style?.let { suggested ->
                                 Text(stringResource(R.string.gemma_recommendation, stringResource(styleLabel(suggested))))
-                                Button(onClick = { onRequeue(suggested, prefs.maxEdge) }, enabled = !gemma.busy && (photo.state != "Cancelled" || photo.outputUri == null)) {
+                                Button(onClick = { onRequeue(suggested, prefs.strength) }, enabled = !gemma.busy && (photo.state != "Cancelled" || photo.outputUri == null)) {
                                     Text(stringResource(R.string.gemma_apply))
                                 }
                             }
@@ -460,43 +462,39 @@ private fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences,
         dismissButton = { TextButton(onClick = { confirmCancel = false }) { Text(stringResource(R.string.close)) } })
     if (reprocess) {
         var style by remember { mutableStateOf(prefs.style) }
-        var edge by remember { mutableStateOf(prefs.maxEdge) }
+        var strength by remember { mutableIntStateOf(prefs.strength) }
         AlertDialog(onDismissRequest = { reprocess = false },
             title = { Text(stringResource(R.string.processing_settings)) },
-            text = { Column(Modifier.verticalScroll(rememberScrollState())) { StyleOptions(style, edge, { style = it }, { edge = it }) } },
-            confirmButton = { TextButton(onClick = { onRequeue(style, edge); reprocess = false; original = false }) { Text(stringResource(R.string.process)) } },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) { StyleOptions(style, strength, { style = it }, { strength = it }) } },
+            confirmButton = { TextButton(onClick = { onRequeue(style, strength); reprocess = false; original = false }) { Text(stringResource(R.string.process)) } },
             dismissButton = { TextButton(onClick = { reprocess = false }) { Text(stringResource(R.string.close)) } })
     }
 }
 
 @Composable
-private fun StyleOptions(style: String, edge: Int, onStyle: (String) -> Unit, onEdge: (Int) -> Unit) {
+private fun StyleOptions(style: String, strength: Int, onStyle: (String) -> Unit, onStrength: (Int) -> Unit) {
     Text(stringResource(R.string.style_setting), fontWeight = FontWeight.SemiBold)
-    Style.entries.forEach { s ->
+    listOf(Style.Natural, Style.Bright, Style.Vivid).forEach { s ->
         Row(Modifier.fillMaxWidth().clickable { onStyle(s.name) }, verticalAlignment = Alignment.CenterVertically) {
             RadioButton(selected = style == s.name, onClick = { onStyle(s.name) })
             Text(stringResource(styleLabel(s.name)))
         }
     }
-    Text(stringResource(R.string.output_size), fontWeight = FontWeight.SemiBold)
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf(2048, 4096, 6144).forEach { size ->
-            FilterChip(selected = edge == size, onClick = { onEdge(size) }, label = { Text("${size / 1024}K") })
-        }
-    }
+    Text(stringResource(R.string.strength, strength), fontWeight = FontWeight.SemiBold)
+    Slider(value = strength.toFloat(), onValueChange = { onStrength(it.toInt()) }, valueRange = 0f..100f)
 }
 
 @Composable
 private fun SettingsDialog(prefs: Preferences, gemma: GemmaStatus, onChange: (Preferences) -> Unit, onDismiss: () -> Unit,
                            onNotifications: () -> Unit, onGemmaInstall: () -> Unit, onGemmaRemove: () -> Unit, onGemmaCancel: () -> Unit) {
     var style by remember { mutableStateOf(prefs.style) }
-    var edge by remember { mutableStateOf(prefs.maxEdge) }
+    var strength by remember { mutableIntStateOf(prefs.strength) }
     var keepGps by remember { mutableStateOf(prefs.keepGps) }
     AlertDialog(onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.settings)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                StyleOptions(style, edge, { style = it }, { edge = it })
+                StyleOptions(style, strength, { style = it }, { strength = it })
                 Spacer(Modifier.height(12.dp))
                 Text(stringResource(R.string.privacy_info), style = MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -521,6 +519,6 @@ private fun SettingsDialog(prefs: Preferences, gemma: GemmaStatus, onChange: (Pr
                 if (gemma.photoId == null) gemma.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
-        confirmButton = { TextButton(onClick = { onChange(prefs.copy(style = style, maxEdge = edge, keepGps = keepGps)); onDismiss() }) { Text(stringResource(R.string.save)) } },
+        confirmButton = { TextButton(onClick = { onChange(prefs.copy(style = style, strength = strength, keepGps = keepGps)); onDismiss() }) { Text(stringResource(R.string.save)) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } })
 }

@@ -72,4 +72,7 @@
     <string name="removing">Հեռացվում է</string>
     <string name="keep_gps">Պահպանել GPS տեղադրությունը արտահանված լուսանկարներում</string>
     <string name="import_date">Ներմուծման ամսաթիվ</string>
+    <string name="bright">Լուսավոր</string>
+    <string name="strength">Ուժգնություն՝ %1$d%%</string>
+    <string name="no_correction">Ուղղում անհրաժեշտ չէ</string>
 </resources>

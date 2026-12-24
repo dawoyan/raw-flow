@@ -73,7 +73,7 @@ class PhotoImporter(private val app: RawFlowApp) {
                                     dao.insert(Photo(sha256 = orphan.nameWithoutExtension, path = orphan.path,
                                         importedAt = orphan.lastModified(), name = "Recovered.${orphan.extension}",
                                         mime = info.mime, width = info.width, height = info.height, capturedAt = info.capturedAt,
-                                        style = prefs.style, maxEdge = prefs.maxEdge))
+                                        style = prefs.style, maxEdge = prefs.maxEdge, strength = prefs.strength))
                                 }
                             }
                         }
@@ -187,7 +187,7 @@ class PhotoImporter(private val app: RawFlowApp) {
                 val id = dao.insert(Photo(
                     sha256 = hash, path = dest.path, importedAt = System.currentTimeMillis(),
                     name = name.ifBlank { "Image.$ext" }, mime = mime, width = width, height = height,
-                    capturedAt = captureTime, style = prefs.style, maxEdge = prefs.maxEdge
+                    capturedAt = captureTime, style = prefs.style, maxEdge = prefs.maxEdge, strength = prefs.strength
                 ))
                 if (id == -1L) return "duplicate"
             } catch (e: Exception) {

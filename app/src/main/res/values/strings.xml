@@ -72,4 +72,7 @@
     <string name="removing">Removing</string>
     <string name="keep_gps">Keep GPS location in exported photos</string>
     <string name="import_date">Import date</string>
+    <string name="bright">Bright</string>
+    <string name="strength">Strength: %1$d%%</string>
+    <string name="no_correction">No correction needed</string>
 </resources>

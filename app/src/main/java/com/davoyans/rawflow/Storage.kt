@@ -30,7 +30,8 @@ data class Photo(
     @ColumnInfo(defaultValue = "4096") val maxEdge: Int = 4096,
     @ColumnInfo(defaultValue = "0") val progress: Int = 0,
     @ColumnInfo(defaultValue = "''") val analysis: String = "",
-    @ColumnInfo(defaultValue = "0") val revision: Int = 0
+    @ColumnInfo(defaultValue = "0") val revision: Int = 0,
+    @ColumnInfo(defaultValue = "100") val strength: Int = 100
 ) {
     val displayName: String get() = name.ifBlank { "Photo $id" }
     val active: Boolean get() = state == "Waiting" || state == "Optimizing"
@@ -61,8 +62,8 @@ interface PhotoDao {
     suspend fun cancelAll(): Int
     @Query("UPDATE Photo SET outputUri = NULL WHERE id = :id AND revision = :revision AND state = 'Cancelled'")
     suspend fun clearCancelledOutput(id: Long, revision: Int): Int
-    @Query("UPDATE Photo SET state = 'Waiting', revision = revision + 1, progress = 0, error = NULL, outputUri = NULL, analysis = '', style = :style, maxEdge = :maxEdge WHERE id = :id AND state IN ('Failed', 'Cancelled', 'Ready') AND (state != 'Cancelled' OR outputUri IS NULL)")
-    suspend fun requeue(id: Long, style: String, maxEdge: Int): Int
+    @Query("UPDATE Photo SET state = 'Waiting', revision = revision + 1, progress = 0, error = NULL, outputUri = NULL, analysis = '', style = :style, maxEdge = :maxEdge, strength = :strength WHERE id = :id AND state IN ('Failed', 'Cancelled', 'Ready') AND (state != 'Cancelled' OR outputUri IS NULL)")
+    suspend fun requeue(id: Long, style: String, maxEdge: Int, strength: Int = 100): Int
     @Query("UPDATE Photo SET state = 'Removing' WHERE id = :id AND state IN ('Ready', 'Failed', 'Cancelled') AND (state != 'Cancelled' OR outputUri IS NULL)")
     suspend fun beginRemove(id: Long): Int
     @Query("DELETE FROM Photo WHERE id = :id AND state = 'Removing'")
@@ -75,7 +76,7 @@ interface PhotoDao {
     suspend fun cancelledWithOutput(): List<Photo>
 }
 
-@Database(entities = [Photo::class], version = 2, exportSchema = false)
+@Database(entities = [Photo::class], version = 3, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun photos(): PhotoDao
 }
@@ -95,10 +96,16 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
     }
 }
 
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Photo ADD COLUMN strength INTEGER NOT NULL DEFAULT 100")
+    }
+}
+
 class RawFlowApp : Application() {
     val db by lazy {
         Room.databaseBuilder(this, AppDatabase::class.java, "rawflow.db")
-            .addMigrations(MIGRATION_1_2).build()
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
     }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val settings by lazy { FlowSettings(this) }
@@ -117,7 +124,7 @@ class RawFlowApp : Application() {
     }
 }
 
-data class Preferences(val style: String = "Natural", val maxEdge: Int = 4096, val paused: Boolean = false, val keepGps: Boolean = false)
+data class Preferences(val style: String = "Natural", val maxEdge: Int = 4096, val paused: Boolean = false, val keepGps: Boolean = false, val strength: Int = 100)
 
 class FlowSettings(context: Context) {
     private val prefs = context.getSharedPreferences("rawflow_settings", Context.MODE_PRIVATE)
@@ -125,12 +132,13 @@ class FlowSettings(context: Context) {
         prefs.getString("style", "Natural") ?: "Natural",
         prefs.getInt("maxEdge", 4096),
         prefs.getBoolean("paused", false),
-        prefs.getBoolean("keepGps", false)
+        prefs.getBoolean("keepGps", false),
+        prefs.getInt("strength", 100).coerceIn(0, 100)
     ))
     val values = _values.asStateFlow()
-    fun change(style: String = values.value.style, maxEdge: Int = values.value.maxEdge, paused: Boolean = values.value.paused, keepGps: Boolean = values.value.keepGps) {
-        _values.value = Preferences(style, maxEdge, paused, keepGps)
-        prefs.edit().putString("style", style).putInt("maxEdge", maxEdge).putBoolean("paused", paused).putBoolean("keepGps", keepGps).commit()
+    fun change(style: String = values.value.style, maxEdge: Int = values.value.maxEdge, paused: Boolean = values.value.paused, keepGps: Boolean = values.value.keepGps, strength: Int = values.value.strength) {
+        _values.value = Preferences(style, maxEdge, paused, keepGps, strength.coerceIn(0, 100))
+        prefs.edit().putString("style", style).putInt("maxEdge", maxEdge).putBoolean("paused", paused).putBoolean("keepGps", keepGps).putInt("strength", strength.coerceIn(0, 100)).commit()
     }
 }
 

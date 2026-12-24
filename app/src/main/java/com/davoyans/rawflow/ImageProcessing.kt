@@ -7,7 +7,7 @@ import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import kotlin.math.*
 
-enum class Style { Natural, Vivid, Portrait, Mono, Original;
+enum class Style { Natural, Bright, Vivid, Portrait, Mono, Original;
     companion object {
         fun from(value: String) = entries.firstOrNull { it.name == value } ?: Natural
     }
@@ -40,13 +40,16 @@ fun analyzeHistogram(histogram: IntArray): ImageStats {
 
 fun toneFor(stats: ImageStats, style: Style): Tone {
     if (style == Style.Original) return Tone(0.0, 1.0, 1.0)
+    if (style == Style.Natural && stats.mean in 90.0..160.0 && stats.high - stats.low >= 90 &&
+        stats.clippedShadows <= 0.01 && stats.clippedHighlights <= 0.01) return Tone(0.0, 1.0, 1.0)
     // Bounded, scene-aware corrections. Avoid hard histogram stretching or forcing
     // a naturally high-key/low-key photograph to middle gray.
     val lift = ((125.0 - stats.mean) * 0.0025).coerceIn(-0.11, 0.16)
     val range = stats.high - stats.low
     val contrast = if (range < 24) 1.0 else (1.0 + (180 - range) * 0.0008).coerceIn(0.96, 1.12)
     return when (style) {
-        Style.Natural -> Tone(lift, contrast, 1.04)
+        Style.Natural -> Tone(lift, contrast, 1.0)
+        Style.Bright -> Tone((lift + 0.045).coerceAtMost(0.16), contrast, 1.02)
         Style.Vivid -> Tone(lift, (contrast + 0.04).coerceAtMost(1.15), 1.20)
         Style.Portrait -> Tone(lift + 0.025, (contrast - 0.04).coerceAtLeast(0.94), 0.98, warmth = 0.008)
         Style.Mono -> Tone(lift, contrast, 0.0, mono = true)
@@ -108,9 +111,14 @@ class ImageProcessor {
             }
             val stats = analyzeHistogram(histogram)
             val style = Style.from(photo.style)
-            val tone = toneFor(stats, style)
+            val baseTone = toneFor(stats, style)
+            val amount = photo.strength.coerceIn(0, 100) / 100.0
+            val tone = baseTone.copy(lift = baseTone.lift * amount, contrast = 1.0 + (baseTone.contrast - 1.0) * amount,
+                saturation = 1.0 + (baseTone.saturation - 1.0) * amount, warmth = baseTone.warmth * amount,
+                mono = baseTone.mono && amount > 0.0)
             checkpoint(30)
-            if (style != Style.Original) {
+            val corrected = style != Style.Original && photo.strength > 0 && tone != Tone(0.0, 1.0, 1.0)
+            if (corrected) {
                 val progressStep = (bitmap.height / 12).coerceAtLeast(1)
                 for (y in 0 until bitmap.height) {
                     if (y % progressStep == 0) checkpoint(30 + 45 * y / bitmap.height)
@@ -135,7 +143,7 @@ class ImageProcessor {
             return ProcessedImage(listOf(
                 stats.mean.roundToInt(), stats.low, stats.high,
                 (stats.clippedShadows * 100).roundToInt(), (stats.clippedHighlights * 100).roundToInt(),
-                bitmap.width, bitmap.height
+                bitmap.width, bitmap.height, if (corrected) 1 else 0
             ).joinToString(","))
         } finally { bitmap.recycle() }
     }

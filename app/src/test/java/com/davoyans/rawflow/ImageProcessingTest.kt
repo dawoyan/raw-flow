@@ -34,6 +34,10 @@ class ImageProcessingTest {
         assertTrue((correctedPixel(0xff505050.toInt(), tone) and 255) > 80)
     }
 
+    @Test fun balancedNaturalPhotoNeedsNoCorrection() {
+        assertEquals(Tone(0.0, 1.0, 1.0), toneFor(ImageStats(125.0, 40, 220, 0.0, 0.0), Style.Natural))
+    }
+
     @Test fun monochromeKeepsChannelsEqual() {
         val tone = toneFor(ImageStats(115.0, 12, 220, 0.0, 0.0), Style.Mono)
         val color = correctedPixel(0xffdd4820.toInt(), tone)
