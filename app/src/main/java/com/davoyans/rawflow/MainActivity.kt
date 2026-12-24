@@ -24,6 +24,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
@@ -151,6 +152,12 @@ class MainActivity : ComponentActivity() {
                             else Toast.makeText(this@MainActivity, R.string.retry_later, Toast.LENGTH_SHORT).show()
                         }
                     },
+                    onEdit = { photo, style, edits ->
+                        scope.launch {
+                            if (app.db.photos().requeue(photo.id, style, photo.maxEdge, 100, edits) > 0) app.schedule()
+                            else Toast.makeText(this@MainActivity, R.string.retry_later, Toast.LENGTH_SHORT).show()
+                        }
+                    },
                     onShare = ::share,
                     onOpen = ::openOutput,
                     onNotifications = ::requestNotifications,
@@ -261,12 +268,15 @@ private fun stateLabel(value: String): Int = when (value) {
     "Removing" -> R.string.removing
     else -> R.string.waiting
 }
-private fun styleLabel(value: String): Int = when (value) {
+internal fun styleLabel(value: String): Int = when (value) {
     "Bright" -> R.string.bright
     "Vivid" -> R.string.vivid
     "Portrait" -> R.string.portrait
     "Mono" -> R.string.mono
     "Original" -> R.string.original
+    "Auto" -> R.string.style_auto
+    "PortraitNature" -> R.string.style_portrait_nature
+    "Nature" -> R.string.style_nature
     else -> R.string.natural
 }
 
@@ -280,7 +290,8 @@ internal fun LibraryScreen(
     onUndoStack: (Long) -> Unit, onRedoStack: (Long) -> Unit,
     onShare: (Photo) -> Unit, onOpen: (Photo) -> Unit, onNotifications: () -> Unit,
     onResumeImports: () -> Unit, onRemove: (Photo) -> Unit, onGemmaInstall: () -> Unit, onGemmaRemove: () -> Unit,
-    onGemmaCancel: () -> Unit, onGemmaSuggest: (Photo) -> Unit, onGemmaDownload: () -> Unit, onGemmaFolder: () -> Unit, onGemmaDirect: () -> Unit
+    onGemmaCancel: () -> Unit, onGemmaSuggest: (Photo) -> Unit, onGemmaDownload: () -> Unit, onGemmaFolder: () -> Unit, onGemmaDirect: () -> Unit,
+    onEdit: (Photo, String, String) -> Unit = { _, _, _ -> }
 ) {
     var filter by rememberSaveable { mutableStateOf("All") }
     var query by rememberSaveable { mutableStateOf("") }
@@ -291,6 +302,7 @@ internal fun LibraryScreen(
     var selectingStack by rememberSaveable { mutableStateOf(false) }
     var selection by rememberSaveable { mutableStateOf(emptyList<Long>()) }
     var mainPhoto by rememberSaveable { mutableStateOf<Long?>(null) }
+    var editing by rememberSaveable { mutableStateOf(false) }
     var stackOptions by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val waiting = photos.count { it.active } + stacks.count { it.active }
@@ -315,8 +327,13 @@ internal fun LibraryScreen(
         return
     }
     val selectedPhoto = photos.firstOrNull { it.id == selected }
+    if (selectedPhoto != null && editing && !selectedPhoto.active) {
+        EditorScreen(selectedPhoto, onClose = { editing = false },
+            onSave = { style, edits -> editing = false; onEdit(selectedPhoto, style, edits) })
+        return
+    }
     if (selectedPhoto != null) {
-        PhotoViewer(selectedPhoto, cache, prefs, gemma, learning, onDismiss = { selected = null }, onCancel = { onCancel(selectedPhoto.id) },
+        PhotoViewer(selectedPhoto, cache, prefs, gemma, learning, onEdit = { editing = true }, onDismiss = { selected = null; editing = false }, onCancel = { onCancel(selectedPhoto.id) },
             onRequeue = { style, strength -> onRequeue(selectedPhoto, style, strength) },
             onShare = { onShare(selectedPhoto) }, onOpen = { onOpen(selectedPhoto) },
             onRemove = { onRemove(selectedPhoto); selected = null },
@@ -336,72 +353,83 @@ internal fun LibraryScreen(
                 }
                 TextButton(onClick = { settings = true }) { Text(stringResource(R.string.settings)) }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onImport, modifier = Modifier.weight(1f), enabled = !importing.running) {
-                    Text(stringResource(R.string.import_photos))
-                }
-                OutlinedButton(onClick = onFiles, enabled = !importing.running) { Text(stringResource(R.string.browse_files)) }
+            val visibleStacks = if (selectingStack || query.isNotBlank()) emptyList() else stacks.filter {
+                filter == "All" || (filter == "Queue" && it.active) || it.state == filter
             }
-            if (!selectingStack) {
-                OutlinedButton(onClick = { selectingStack = true; selection = emptyList(); mainPhoto = null }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.stack_make)) }
-            } else {
+            // Stays in place while the photos scroll, so Continue is always reachable.
+            if (selectingStack) {
                 Text(stringResource(R.string.stack_select_hint), style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { selectingStack = false; selection = emptyList(); mainPhoto = null }) { Text(stringResource(R.string.stack_cancel_selection)) }
                     Button(onClick = { if (selection.size >= 2 && mainPhoto in selection) stackOptions = true else Toast.makeText(context, R.string.stack_select_more, Toast.LENGTH_SHORT).show() }) { Text(stringResource(R.string.stack_continue)) }
                 }
             }
-            Card(Modifier.fillMaxWidth().padding(vertical = 10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.queue_summary, ready, waiting), style = MaterialTheme.typography.titleSmall)
-                        Text(stringResource(if (prefs.paused) R.string.queue_paused else R.string.local_only),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // The controls scroll with the photos: on a small or sideways screen they must not squeeze the photos out.
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(150.dp),
+                modifier = Modifier.weight(1f).testTag("library-grid"),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = 16.dp)
+            ) {
+                item(key = "controls", span = { GridItemSpan(maxLineSpan) }) {
+                    Column {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onImport, modifier = Modifier.weight(1f), enabled = !importing.running) {
+                                Text(stringResource(R.string.import_photos))
+                            }
+                            OutlinedButton(onClick = onFiles, enabled = !importing.running) { Text(stringResource(R.string.browse_files)) }
+                        }
+                        if (!selectingStack) OutlinedButton(onClick = { selectingStack = true; selection = emptyList(); mainPhoto = null }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.stack_make)) }
+                        Card(Modifier.fillMaxWidth().padding(vertical = 10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(stringResource(R.string.queue_summary, ready, waiting), style = MaterialTheme.typography.titleSmall)
+                                    Text(stringResource(if (prefs.paused) R.string.queue_paused else R.string.local_only),
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                TextButton(onClick = { onChange(prefs.copy(paused = !prefs.paused)) }) {
+                                    Text(stringResource(if (prefs.paused) R.string.resume else R.string.pause))
+                                }
+                            }
+                            photos.firstOrNull { it.state == "Optimizing" }?.let {
+                                LinearProgressIndicator(progress = { it.progress / 100f }, modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                        if (importing.running || importing.total > 0) {
+                            Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                                Text(if (importing.running) stringResource(R.string.importing, importing.done, importing.total)
+                                    else stringResource(R.string.import_report, importing.added, importing.duplicates, importing.failed, importing.raw),
+                                    style = MaterialTheme.typography.bodySmall)
+                                if (importing.running) LinearProgressIndicator(progress = {
+                                    importing.done.toFloat() / importing.total.coerceAtLeast(1)
+                                }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                                if (importing.storageLow) {
+                                    Text(stringResource(R.string.storage_low), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                    if (!importing.running) TextButton(onClick = onResumeImports) { Text(stringResource(R.string.retry)) }
+                                }
+                            }
+                        }
+                        OutlinedTextField(
+                            value = query, onValueChange = { query = it }, singleLine = true,
+                            modifier = Modifier.fillMaxWidth(), placeholder = { Text(stringResource(R.string.search)) },
+                            trailingIcon = { if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text("×") } },
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                filters.forEach { value ->
+                                    FilterChip(selected = filter == value, onClick = { filter = value }, label = { Text(stringResource(filterLabel(value))) })
+                                }
+                            }
+                            TextButton(onClick = { newest = !newest }) {
+                                Text(stringResource(if (newest) R.string.newest else R.string.oldest))
+                            }
+                        }
                     }
-                    TextButton(onClick = { onChange(prefs.copy(paused = !prefs.paused)) }) {
-                        Text(stringResource(if (prefs.paused) R.string.resume else R.string.pause))
-                    }
                 }
-                photos.firstOrNull { it.state == "Optimizing" }?.let {
-                    LinearProgressIndicator(progress = { it.progress / 100f }, modifier = Modifier.fillMaxWidth())
-                }
-            }
-            if (importing.running || importing.total > 0) {
-                Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                    Text(if (importing.running) stringResource(R.string.importing, importing.done, importing.total)
-                        else stringResource(R.string.import_report, importing.added, importing.duplicates, importing.failed, importing.raw),
-                        style = MaterialTheme.typography.bodySmall)
-                    if (importing.running) LinearProgressIndicator(progress = {
-                        importing.done.toFloat() / importing.total.coerceAtLeast(1)
-                    }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
-                    if (importing.storageLow) {
-                        Text(stringResource(R.string.storage_low), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                        if (!importing.running) TextButton(onClick = onResumeImports) { Text(stringResource(R.string.retry)) }
-                    }
-                }
-            }
-            OutlinedTextField(
-                value = query, onValueChange = { query = it }, singleLine = true,
-                modifier = Modifier.fillMaxWidth(), placeholder = { Text(stringResource(R.string.search)) },
-                trailingIcon = { if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text("×") } },
-                shape = RoundedCornerShape(14.dp)
-            )
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    filters.forEach { value ->
-                        FilterChip(selected = filter == value, onClick = { filter = value }, label = { Text(stringResource(filterLabel(value))) })
-                    }
-                }
-                TextButton(onClick = { newest = !newest }) {
-                    Text(stringResource(if (newest) R.string.newest else R.string.oldest))
-                }
-            }
-            val visibleStacks = if (selectingStack || query.isNotBlank()) emptyList() else stacks.filter {
-                filter == "All" || (filter == "Queue" && it.active) || it.state == filter
-            }
-            if (visible.isEmpty() && visibleStacks.isEmpty()) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(20.dp)) {
+                if (visible.isEmpty() && visibleStacks.isEmpty()) item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(20.dp)) {
                         Image(painterResource(R.drawable.ic_camera_foreground), null, Modifier.size(90.dp))
                         Text(stringResource(if (photos.isEmpty()) R.string.empty_library else R.string.no_matches),
                             style = MaterialTheme.typography.titleMedium)
@@ -409,31 +437,22 @@ internal fun LibraryScreen(
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(150.dp),
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(bottom = 16.dp)
-                ) {
-                    items(visibleStacks, key = { "stack-${it.id}" }) { stack ->
-                        StackCard(stack, photos.firstOrNull { it.id == stack.referenceId }, cache,
-                            onClick = { if (stack.state == "Ready") selectedStack = stack.id },
-                            onCancel = { onCancelStack(stack.id) }, onRetry = { onRetryStack(stack.id) },
-                            onRedo = { onRedoStack(stack.id) }, onRemove = { onRemoveStack(stack.id) })
-                    }
-                    items(visible, key = { "photo-${it.id}" }) { photo ->
-                        PhotoCard(photo, cache, selectingStack, photo.id in selection, photo.id == mainPhoto,
-                            onMain = { mainPhoto = photo.id }) {
-                            if (!selectingStack) selected = photo.id else if (photo.id in selection) {
-                                selection = selection - photo.id
-                                if (mainPhoto == photo.id) mainPhoto = selection.firstOrNull()
-                            } else if (selection.size < 5) {
-                                selection = selection + photo.id
-                                if (mainPhoto == null) mainPhoto = photo.id
-                            } else Toast.makeText(context, R.string.stack_select_limit, Toast.LENGTH_SHORT).show()
-                        }
+                items(visibleStacks, key = { "stack-${it.id}" }) { stack ->
+                    StackCard(stack, photos.firstOrNull { it.id == stack.referenceId }, cache,
+                        onClick = { if (stack.state == "Ready") selectedStack = stack.id },
+                        onCancel = { onCancelStack(stack.id) }, onRetry = { onRetryStack(stack.id) },
+                        onRedo = { onRedoStack(stack.id) }, onRemove = { onRemoveStack(stack.id) })
+                }
+                items(visible, key = { "photo-${it.id}" }) { photo ->
+                    PhotoCard(photo, cache, selectingStack, photo.id in selection, photo.id == mainPhoto,
+                        onMain = { mainPhoto = photo.id }) {
+                        if (!selectingStack) selected = photo.id else if (photo.id in selection) {
+                            selection = selection - photo.id
+                            if (mainPhoto == photo.id) mainPhoto = selection.firstOrNull()
+                        } else if (selection.size < 5) {
+                            selection = selection + photo.id
+                            if (mainPhoto == null) mainPhoto = photo.id
+                        } else Toast.makeText(context, R.string.stack_select_limit, Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -607,7 +626,7 @@ private fun PreviewImage(photo: Photo, cache: ThumbnailCache, edge: Int, origina
 @Composable
 internal fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences, gemma: GemmaStatus, learning: LocalLearning, onDismiss: () -> Unit,
                         onCancel: () -> Unit, onRequeue: (String, Int) -> Unit, onShare: () -> Unit, onOpen: () -> Unit,
-                        onRemove: () -> Unit, onSuggest: () -> Unit, onGemmaCancel: () -> Unit, isStack: Boolean = false, onUndoStack: () -> Unit = {}) {
+                        onRemove: () -> Unit, onSuggest: () -> Unit, onGemmaCancel: () -> Unit, isStack: Boolean = false, onUndoStack: () -> Unit = {}, onEdit: () -> Unit = {}) {
     val learningRevision by learning.revision.collectAsState()
     val feedback = remember(photo.id, photo.revision, learningRevision) { learning.choice(photo) }
     var comparisonMode by rememberSaveable(photo.id) { mutableStateOf("compare") }
@@ -655,7 +674,7 @@ internal fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences
                         PreviewImage(photo, cache, 1600, showBefore, Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 450.dp).aspectRatio(1f)
                             .clip(RoundedCornerShape(12.dp)).then(zoomGesture), ContentScale.Fit, zoom, pan)
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { zoom = (zoom / 1.5f).coerceAtLeast(1f); pan = Offset.Zero }, enabled = zoom > 1f) { Text("−") }
                         Text(stringResource(R.string.zoom_level, (zoom * 100).toInt()))
                         OutlinedButton(onClick = { zoom = (zoom * 1.5f).coerceAtMost(5f) }, enabled = zoom < 5f) { Text("+") }
@@ -667,6 +686,9 @@ internal fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences
                         .clip(RoundedCornerShape(12.dp)), ContentScale.Fit)
                     Text(stringResource(R.string.after_pending), style = MaterialTheme.typography.bodySmall)
                 }
+                if (!isStack && !photo.active && photo.state != "Removing") Button(onClick = onEdit, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    enabled = photo.state != "Cancelled" || photo.outputUri == null) { Text(stringResource(R.string.edit_photo)) }
+                if (photo.state == "Ready") AppliedReport(photo)
                 Text(stringResource(stateLabel(photo.state)), style = MaterialTheme.typography.titleMedium)
                 if (!isStack) Text(stringResource(R.string.style_setting) + ": " + stringResource(styleLabel(photo.style)))
                 if (photo.width > 0) Text("${photo.width} × ${photo.height}")
@@ -690,7 +712,7 @@ internal fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
                     Text(stringResource(R.string.learning_question), style = MaterialTheme.typography.titleSmall)
                     Text(stringResource(R.string.learning_hint), style = MaterialTheme.typography.bodySmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = feedback == "before", onClick = { learning.vote(photo, false) }, label = { Text(stringResource(R.string.prefer_before)) })
                         FilterChip(selected = feedback == "after", onClick = { learning.vote(photo, true) }, label = { Text(stringResource(R.string.prefer_after)) })
                     }
@@ -709,9 +731,10 @@ internal fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences
                         }
                     }
                     if (isStack) OutlinedButton(onClick = onUndoStack, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.stack_undo)) }
-                    if (!isStack) OutlinedButton(onClick = { reprocess = true }, modifier = Modifier.fillMaxWidth(),
+                    // A finished photo is changed in the editor; this is only for jobs that did not finish.
+                    if (!isStack && photo.state != "Ready") OutlinedButton(onClick = { reprocess = true }, modifier = Modifier.fillMaxWidth(),
                         enabled = photo.state != "Cancelled" || photo.outputUri == null) {
-                        Text(stringResource(if (photo.state == "Ready") R.string.reprocess else R.string.retry))
+                        Text(stringResource(R.string.retry))
                     }
                     if (!isStack && gemma.modelInstalled) {
                         HorizontalDivider(Modifier.padding(vertical = 10.dp))
@@ -762,7 +785,7 @@ internal fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences
 @Composable
 private fun StyleOptions(style: String, strength: Int, onStyle: (String) -> Unit, onStrength: (Int) -> Unit) {
     Text(stringResource(R.string.style_setting), fontWeight = FontWeight.SemiBold)
-    listOf(Style.Natural, Style.Bright, Style.Vivid).forEach { s ->
+    LOOKS.forEach { s ->
         Row(Modifier.fillMaxWidth().clickable { onStyle(s.name) }, verticalAlignment = Alignment.CenterVertically) {
             RadioButton(selected = style == s.name, onClick = { onStyle(s.name) })
             Text(stringResource(styleLabel(s.name)))

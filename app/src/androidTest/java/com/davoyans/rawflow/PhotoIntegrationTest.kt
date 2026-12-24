@@ -27,7 +27,7 @@ class PhotoIntegrationTest {
             it.execSQL("INSERT INTO Photo (id,sha256,path,importedAt,state,outputUri,error) VALUES (1,'hash','private.jpg',100,'Ready','content://test/1',NULL)")
             it.version = 1
         }
-        val db = Room.databaseBuilder(context, AppDatabase::class.java, name).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, name).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
         try {
             val photo = requireNotNull(db.photos().byId(1))
             assertEquals("hash", photo.sha256)
@@ -35,6 +35,8 @@ class PhotoIntegrationTest {
             assertEquals("content://test/1", photo.outputUri)
             assertEquals("Natural", photo.style)
             assertEquals(4096, photo.maxEdge)
+            assertEquals("", photo.edits)
+            assertEquals("", photo.applied)
         } finally { db.close(); context.deleteDatabase(name) }
     }
 

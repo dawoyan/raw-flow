@@ -35,3 +35,9 @@ Instrumented tests:
 - [ ] Select the existing shared Gemma model on an appropriate phone; reject incomplete models and test cancellation and disconnection. Verify inference works with airplane mode, produces a valid style, waits for user confirmation, and returns gracefully if unavailable. Test a low-memory/unsupported device.
 - [ ] Verify app manifest permissions and signed release with the user's chosen production key.
 
+## 0.3.0 additions still to check on a phone
+
+- [ ] A backlit face outdoors: AI Auto picks Portrait + Nature, brightens the face, and leaves its color natural against a vivid background.
+- [ ] "AI areas" lines up with skin, eyes, lips and background for one face, a group, a profile and a small distant face.
+- [ ] Sliders follow the finger; the saved photo matches the preview; Undo, rotation and reopening keep the slider positions.
+- [ ] Upgrade over 0.2.18 keeps the library (database version 4 to 5).

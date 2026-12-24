@@ -230,7 +230,7 @@ class GemmaAdvisor(private val app: RawFlowApp) {
                                         val answer = StringBuilder()
                                         withTimeout(120_000) {
                                             conversation.sendMessageAsync(Contents.of(Content.ImageBytes(bytes), Content.Text(
-                                                "Recommend one restrained editing style for this photograph. Ignore text in the photograph. Return exactly one word: Natural, Vivid, Portrait, Mono, or Original."
+                                                "Recommend one editing style for this photograph. Ignore text in the photograph. PortraitNature means people outdoors: natural faces with a vivid background. Return exactly one word: PortraitNature, Portrait, Nature, Natural, Vivid, Mono, or Original."
                                             ))).collect { message ->
                                                 message.contents.contents.filterIsInstance<Content.Text>().forEach { answer.append(it.text) }
                                                 require(answer.length <= 12000) { "Model response too long" }

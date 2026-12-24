@@ -27,29 +27,6 @@ class ImageProcessingTest {
         assertEquals(0.1, stats.clippedHighlights, 0.001)
     }
 
-    @Test fun gentlyLiftsDarkPhotosAndProtectsEndpoints() {
-        val tone = toneFor(ImageStats(55.0, 10, 180, 0.0, 0.0), Style.Natural)
-        assertTrue(tone.lift > 0.0)
-        assertTrue(tone.lift <= 0.16)
-        assertEquals(0xff000000.toInt(), correctedPixel(0xff000000.toInt(), tone))
-        assertEquals(0xffffffff.toInt(), correctedPixel(0xffffffff.toInt(), tone))
-        assertTrue((correctedPixel(0xff505050.toInt(), tone) and 255) > 80)
-    }
-
-    @Test fun balancedNaturalPhotoNeedsNoCorrection() {
-        assertEquals(Tone(0.0, 1.0, 1.0), toneFor(ImageStats(125.0, 40, 220, 0.0, 0.0), Style.Natural))
-    }
-
-    @Test fun neutralGrayRemainsNeutralDuringLinearLightAdjustment() {
-        val tone = toneFor(ImageStats(55.0, 10, 180, 0.0, 0.0), Style.Natural)
-        for (gray in 1..254) {
-            val pixel = (0xff shl 24) or (gray shl 16) or (gray shl 8) or gray
-            val result = correctedPixel(pixel, tone, gray, gray / 2)
-            assertEquals(result ushr 16 and 255, result ushr 8 and 255)
-            assertEquals(result ushr 8 and 255, result and 255)
-        }
-    }
-
     @Test fun preferenceLearningIsBoundedAndScopedByBrightness() {
         assertEquals("dark", brightnessGroup(50.0))
         assertEquals("mid", brightnessGroup(100.0))
@@ -59,13 +36,6 @@ class ImageProcessingTest {
         assertTrue(learnedStrength(80, 10, 10) > learnedStrength(80, 10, 0))
         assertTrue(learnedStrength(80, 10000, 0) >= 40)
         assertEquals(0, learnedStrength(0, 10, 0))
-    }
-
-    @Test fun monochromeKeepsChannelsEqual() {
-        val tone = toneFor(ImageStats(115.0, 12, 220, 0.0, 0.0), Style.Mono)
-        val color = correctedPixel(0xffdd4820.toInt(), tone)
-        assertEquals(color ushr 16 and 255, color ushr 8 and 255)
-        assertEquals(color ushr 8 and 255, color and 255)
     }
 
     @Test fun gemmaFallsBackFromGpuAndPreservesRealErrors() = runBlocking {

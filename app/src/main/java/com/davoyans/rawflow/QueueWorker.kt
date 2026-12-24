@@ -106,7 +106,7 @@ class QueueWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                 check(resolver.update(destination, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null) > 0) {
                     "Cannot publish output"
                 }
-                if (dao.complete(photo.id, photo.revision, destination.toString(), processed.analysis) == 0) throw CancelledPhoto()
+                if (dao.complete(photo.id, photo.revision, destination.toString(), processed.analysis, processed.applied) == 0) throw CancelledPhoto()
             } catch (e: CancellationException) {
                 // System interruption preserves the reservation and private source for the next run.
                 throw e

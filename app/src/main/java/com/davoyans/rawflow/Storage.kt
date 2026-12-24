@@ -31,7 +31,11 @@ data class Photo(
     @ColumnInfo(defaultValue = "0") val progress: Int = 0,
     @ColumnInfo(defaultValue = "''") val analysis: String = "",
     @ColumnInfo(defaultValue = "0") val revision: Int = 0,
-    @ColumnInfo(defaultValue = "100") val strength: Int = 100
+    @ColumnInfo(defaultValue = "100") val strength: Int = 100,
+    /** Slider positions set by hand; "" lets the style decide, NO_EDITS means all zero. */
+    @ColumnInfo(defaultValue = "''") val edits: String = "",
+    /** AppliedEdits of the current output. */
+    @ColumnInfo(defaultValue = "''") val applied: String = ""
 ) {
     val displayName: String get() = name.ifBlank { "Photo $id" }
     val active: Boolean get() = state == "Waiting" || state == "Optimizing"
@@ -50,8 +54,8 @@ interface PhotoDao {
     suspend fun markActive(id: Long, revision: Int, progress: Int): Int
     @Query("UPDATE Photo SET outputUri = :uri WHERE id = :id AND revision = :revision AND state = 'Optimizing'")
     suspend fun reserveOutput(id: Long, revision: Int, uri: String): Int
-    @Query("UPDATE Photo SET state = 'Ready', progress = 100, outputUri = :uri, analysis = :analysis, error = NULL WHERE id = :id AND revision = :revision AND state = 'Optimizing'")
-    suspend fun complete(id: Long, revision: Int, uri: String, analysis: String): Int
+    @Query("UPDATE Photo SET state = 'Ready', progress = 100, outputUri = :uri, analysis = :analysis, applied = :applied, error = NULL WHERE id = :id AND revision = :revision AND state = 'Optimizing'")
+    suspend fun complete(id: Long, revision: Int, uri: String, analysis: String, applied: String = ""): Int
     @Query("UPDATE Photo SET state = 'Failed', progress = 0, outputUri = NULL, error = :error WHERE id = :id AND revision = :revision AND state IN ('Waiting', 'Optimizing')")
     suspend fun fail(id: Long, revision: Int, error: String): Int
     @Query("UPDATE Photo SET state = 'Waiting', progress = 0, outputUri = NULL WHERE id = :id AND revision = :revision AND state = 'Optimizing'")
@@ -62,8 +66,8 @@ interface PhotoDao {
     suspend fun cancelAll(): Int
     @Query("UPDATE Photo SET outputUri = NULL WHERE id = :id AND revision = :revision AND state = 'Cancelled'")
     suspend fun clearCancelledOutput(id: Long, revision: Int): Int
-    @Query("UPDATE Photo SET state = 'Waiting', revision = revision + 1, progress = 0, error = NULL, outputUri = NULL, analysis = '', style = :style, maxEdge = :maxEdge, strength = :strength WHERE id = :id AND state IN ('Failed', 'Cancelled', 'Ready') AND (state != 'Cancelled' OR outputUri IS NULL)")
-    suspend fun requeue(id: Long, style: String, maxEdge: Int, strength: Int = 100): Int
+    @Query("UPDATE Photo SET state = 'Waiting', revision = revision + 1, progress = 0, error = NULL, outputUri = NULL, analysis = '', applied = '', edits = :edits, style = :style, maxEdge = :maxEdge, strength = :strength WHERE id = :id AND state IN ('Failed', 'Cancelled', 'Ready') AND (state != 'Cancelled' OR outputUri IS NULL)")
+    suspend fun requeue(id: Long, style: String, maxEdge: Int, strength: Int = 100, edits: String = ""): Int
     @Query("UPDATE Photo SET state = 'Removing' WHERE id = :id AND state IN ('Ready', 'Failed', 'Cancelled') AND (state != 'Cancelled' OR outputUri IS NULL)")
     suspend fun beginRemove(id: Long): Int
     @Query("DELETE FROM Photo WHERE id = :id AND state = 'Removing'")
@@ -122,7 +126,7 @@ interface StackDao {
     suspend fun remove(id: Long): Int
 }
 
-@Database(entities = [Photo::class, StackJob::class], version = 4, exportSchema = false)
+@Database(entities = [Photo::class, StackJob::class], version = 5, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun photos(): PhotoDao
     abstract fun stacks(): StackDao
@@ -155,10 +159,17 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Photo ADD COLUMN edits TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE Photo ADD COLUMN applied TEXT NOT NULL DEFAULT ''")
+    }
+}
+
 class RawFlowApp : Application() {
     val db by lazy {
         Room.databaseBuilder(this, AppDatabase::class.java, "rawflow.db")
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
     }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val settings by lazy { FlowSettings(this) }
@@ -187,12 +198,18 @@ class RawFlowApp : Application() {
     }
 }
 
-data class Preferences(val style: String = "Natural", val maxEdge: Int = 4096, val paused: Boolean = false, val keepGps: Boolean = false, val strength: Int = 100)
+data class Preferences(val style: String = "Auto", val maxEdge: Int = 4096, val paused: Boolean = false, val keepGps: Boolean = false, val strength: Int = 100)
 
 class FlowSettings(context: Context) {
     private val prefs = context.getSharedPreferences("rawflow_settings", Context.MODE_PRIVATE)
+    init {
+        // Natural used to be the default and barely changed anything. Move that default to Auto once; other choices stay.
+        if (!prefs.getBoolean("autoStyle", false)) prefs.edit().putBoolean("autoStyle", true).apply {
+            if (prefs.getString("style", "Natural") == "Natural") putString("style", "Auto")
+        }.commit()
+    }
     private val _values = MutableStateFlow(Preferences(
-        prefs.getString("style", "Natural") ?: "Natural",
+        prefs.getString("style", "Auto") ?: "Auto",
         prefs.getInt("maxEdge", 4096),
         prefs.getBoolean("paused", false),
         prefs.getBoolean("keepGps", false),

@@ -1,6 +1,6 @@
 # RawFlow Mobile
 
-Android 12+ photo import, local enhancement, and export for Sony camera and phone images. Application ID: `com.davoyans.rawflow`. Version 0.2.18 is a development preview development preview pending device verification.
+Android 12+ photo import, local enhancement, and export for Sony camera and phone images. Application ID: `com.davoyans.rawflow`. Version 0.3.0 is a development preview pending device verification.
 
 ## Features
 
@@ -8,7 +8,9 @@ Android 12+ photo import, local enhancement, and export for Sony camera and phon
 - SHA-256 deduplication, streamed private copies, a persisted pending-import journal, and a Room processing queue with an in-place migration from the original preview.
 - Responsive thumbnail grid, lazy memory-bounded preview decoding, EXIF orientation handling, filename search, status filters, sorting, enlarged original/output comparison, share/open, retry, and remove-from-library confirmation. Removing an entry retains camera originals and exported photos.
 - Optional local preference learning from Before/After feedback adjusts future correction strength for photos with similar brightness and the same style. It only reduces strength, can be reset, and does not retrain Gemma.
-- Local histogram analysis and conservative, deterministic brightness/contrast/color adjustments. Selectable styles: Natural, Bright and Vivid, with a strength control. Previously stored legacy styles remain readable.
+- Manual editor with a live preview: 25 sliders for light, color, detail, face and background, a draggable before/after divider, hold to see the original, pinch zoom, undo, and an overlay showing the areas the detector found.
+- Looks (AI Auto, Portrait + Nature, Portrait, Nature, Bright, Vivid, Natural, Black and white) set those same sliders from what was measured in the photo, so every automatic change is visible and can be adjusted. The exported photo lists what was found and changed.
+- Faces, eyes, lips, skin and the person's outline are found on the phone with bundled Google ML Kit models. The face gets light, smooth skin and bright eyes while the background separately gets vibrance, clarity and sharpness. Photos are not uploaded; the ML Kit library itself may send anonymous usage and performance statistics to Google.
 - Output currently defaults to a maximum edge of 4096 pixels, with an additional heap-dependent pixel budget to avoid excessive allocation. Processing never upscales. Actual output dimensions appear in the photo details.
 - Export to Pictures/RawFlow as 95-quality JPEG with a capture-time/hash/ID-based unique filename. Re-encoding retains selected camera and capture-time EXIF fields, normalizes orientation, and does not copy XMP or maker notes. GPS is omitted by default and can be retained in Settings. Capture time is also retained for naming and MediaStore date metadata.
 - A persistent WorkManager queue, foreground progress notifications when permitted by Android, global pause/resume, per-photo cancel/retry, progress persistence, and MediaStore pending-row recovery. A paused photo restarts from its intact private original.
