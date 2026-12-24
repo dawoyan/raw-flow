@@ -17,6 +17,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      # The same signing key for every build here, so one version installs over the last.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: rawflow-debug-key-1
       - name: Test and build
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
       - name: Push APK
@@ -29,14 +34,14 @@ jobs:
           sha256sum app/build/outputs/apk/debug/app-debug.apk
           $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)/apksigner verify --print-certs app/build/outputs/apk/debug/app-debug.apk | head -3
           git fetch origin apk-downloads
-          git worktree add ../apk 41fc3119f8ef32c55a75b26a6e25ab45c390943f
+          git worktree add ../apk FETCH_HEAD
           cp app/build/outputs/apk/debug/app-debug.apk "../apk/$name"
           cd ../apk
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "$name"
           git commit -m "Add RawFlow $version debug APK built on GitHub"
-          git push --force origin HEAD:apk-downloads
+          git push origin HEAD:apk-downloads
   device:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -49,6 +54,10 @@ jobs:
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Public domain NASA portrait for the face test
+        run: |
+          mkdir -p app/src/androidTest/assets
+          curl -fsSL -o app/src/androidTest/assets/portrait.png https://raw.githubusercontent.com/scikit-image/scikit-image/v0.22.0/skimage/data/astronaut.png
       - name: Tests on an Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
