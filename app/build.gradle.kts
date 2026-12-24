@@ -25,6 +25,8 @@ android {
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     } }
     buildFeatures { compose = true }
+    // Compressed inside the APK: about half the download, and below GitHub's 100 MB limit for one file.
+    packaging { jniLibs { useLegacyPackaging = true }; dex { useLegacyPackaging = true } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 
 }
