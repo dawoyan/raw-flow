@@ -3,9 +3,11 @@ on:
   push:
     branches: [apk-build]
 permissions:
-  contents: write
+  contents: read
 jobs:
   build:
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -34,3 +36,24 @@ jobs:
           git add "$name"
           git commit -m "Add RawFlow $version debug APK built on GitHub"
           git push origin HEAD:apk-downloads
+  device:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Tests on an Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: ./gradlew --no-daemon :app:connectedDebugAndroidTest || (python3 -c "import glob,re;[print(m[:600]) for f in glob.glob('app/build/outputs/androidTest-results/connected/**/*.xml',recursive=True) for m in re.findall(r'<testcase name=.*?</testcase>',open(f).read(),re.S) if '<failure' in m]"; exit 1)
