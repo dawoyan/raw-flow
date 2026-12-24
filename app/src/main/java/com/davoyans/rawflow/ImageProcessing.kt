@@ -220,7 +220,7 @@ private suspend fun copyZeroEditJpeg(source: File, output: File, keepGps: Boolea
         width, height, 0, 0).joinToString(","))
 }
 
-private val SAFE_EXIF_TAGS = listOf(
+internal val SAFE_EXIF_TAGS = listOf(
     ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED,
     ExifInterface.TAG_OFFSET_TIME, ExifInterface.TAG_OFFSET_TIME_ORIGINAL, ExifInterface.TAG_OFFSET_TIME_DIGITIZED,
     ExifInterface.TAG_SUBSEC_TIME, ExifInterface.TAG_SUBSEC_TIME_ORIGINAL, ExifInterface.TAG_SUBSEC_TIME_DIGITIZED,

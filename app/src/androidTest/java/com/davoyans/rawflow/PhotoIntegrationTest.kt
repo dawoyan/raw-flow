@@ -120,6 +120,57 @@ class PhotoIntegrationTest {
         } finally { source.delete() }
     }
 
+    @Test fun uprightTilesMatchAllExifOrientations() {
+        val source = File.createTempFile("stack-orientation", ".jpg", context.cacheDir)
+        try {
+            val bitmap = Bitmap.createBitmap(96, 64, Bitmap.Config.ARGB_8888)
+            val pixels = IntArray(96 * 64) { i -> Color.rgb((i % 96) * 2, (i / 96) * 3, (i % 53) * 4) }
+            bitmap.setPixels(pixels, 0, 96, 0, 0, 96, 64)
+            source.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+            bitmap.recycle()
+            for (orientation in 1..8) {
+                ExifInterface(source.path).apply { setAttribute(ExifInterface.TAG_ORIENTATION, orientation.toString()); saveAttributes() }
+                val expected = boundedBitmap(android.graphics.ImageDecoder.createSource(source), 256)
+                try {
+                    UprightJpeg(source.path).use { actual ->
+                        assertEquals(expected.width, actual.width)
+                        assertEquals(expected.height, actual.height)
+                        val expectedPixels = IntArray(expected.width * expected.height)
+                        expected.getPixels(expectedPixels, 0, expected.width, 0, 0, expected.width, expected.height)
+                        assertArrayEquals("orientation $orientation", expectedPixels, actual.tile(0, 0, actual.width, actual.height))
+                    }
+                } finally { expected.recycle() }
+            }
+        } finally { source.delete() }
+    }
+
+    @Test fun stackRendererKeepsFullSizeAndSources() = runBlocking {
+        val first = File.createTempFile("stack-base", ".jpg", context.cacheDir)
+        val second = File.createTempFile("stack-other", ".jpg", context.cacheDir)
+        val output = File.createTempFile("stack-result", ".jpg", context.cacheDir)
+        try {
+            val bitmap = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888)
+            val random = java.util.Random(42)
+            val pixels = IntArray(320 * 240) {
+                val n = 45 + random.nextInt(130)
+                Color.rgb(n, n, n)
+            }
+            bitmap.setPixels(pixels, 0, 320, 0, 0, 320, 240)
+            first.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+            second.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+            bitmap.recycle()
+            val firstBytes = first.readBytes(); val secondBytes = second.readBytes()
+            val base = Photo(id = 1, sha256 = "base", path = first.path, importedAt = 1, mime = "image/jpeg")
+            val other = Photo(id = 2, sha256 = "other", path = second.path, importedAt = 1, mime = "image/jpeg")
+            val checkpoints = mutableListOf<Int>()
+            StackRenderer().render(base, listOf(other), output, 100, ProtectedRegion(.3f, .2f, .7f, .8f)) { checkpoints += it }
+            val result = BitmapFactory.decodeFile(output.path)
+            assertEquals(320, result.width); assertEquals(240, result.height); result.recycle()
+            assertArrayEquals(firstBytes, first.readBytes()); assertArrayEquals(secondBytes, second.readBytes())
+            assertTrue(checkpoints.zipWithNext().all { (a, b) -> a <= b })
+        } finally { first.delete(); second.delete(); output.delete() }
+    }
+
     @Test fun zeroEditJpegRetainsFullResolutionPixelsAndOriginal() = runBlocking {
         val source = File.createTempFile("zero-edit", ".jpg", context.cacheDir)
         val output = File.createTempFile("zero-edit-output", ".jpg", context.cacheDir)
