@@ -93,4 +93,6 @@
     <string name="effective_strength">Կիրառված ուժգնությունը՝ %1$d%%</string>
     <string name="gemma_connect_folder">Միացնել Shared պանակը</string>
     <string name="gemma_connect_folder_info">Ընտրեք Documents / Shared և սեղմեք «Օգտագործել այս պանակը»։ RawFlow-ը կփնտրի Gemma-ն այնտեղ։</string>
+    <string name="gemma_use_existing">Օգտագործել ընդհանուր Gemma-ն</string>
+    <string name="gemma_direct_info">Android-ը կպահանջի բոլոր ֆայլերի հասանելիություն՝ առկա մոդելը կարդալու համար։ Ներբեռնում անհրաժեշտ չէ։</string>
 </resources>

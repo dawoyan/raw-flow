@@ -54,6 +54,18 @@ class MainActivity : ComponentActivity() {
     private val files = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { imports(it) }
     private val modelFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(app.gemma::install) }
     private val modelFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> uri?.let(app.gemma::connectFolder) }
+    private val modelFileAccess = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { app.gemma.connectDirect() }
+    private fun useExistingSharedGemma() {
+        if (android.os.Environment.isExternalStorageManager()) {
+            app.gemma.connectDirect()
+        } else {
+            try {
+                modelFileAccess.launch(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+            } catch (_: ActivityNotFoundException) {
+                modelFileAccess.launch(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
+        }
+    }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -118,6 +130,7 @@ class MainActivity : ComponentActivity() {
                     onGemmaInstall = { modelFile.launch(arrayOf("*/*")) },
                     onGemmaRemove = app.gemma::remove,
                     onGemmaDownload = app.gemma::download,
+                    onGemmaDirect = ::useExistingSharedGemma,
                     onGemmaFolder = { modelFolder.launch(android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents/Shared")) },
                     onGemmaCancel = app.gemma::cancel,
                     onGemmaSuggest = app.gemma::suggest
@@ -234,7 +247,7 @@ private fun LibraryScreen(
     onCancel: (Long) -> Unit, onRequeue: (Photo, String, Int) -> Unit,
     onShare: (Photo) -> Unit, onOpen: (Photo) -> Unit, onNotifications: () -> Unit,
     onResumeImports: () -> Unit, onRemove: (Photo) -> Unit, onGemmaInstall: () -> Unit, onGemmaRemove: () -> Unit,
-    onGemmaCancel: () -> Unit, onGemmaSuggest: (Photo) -> Unit, onGemmaDownload: () -> Unit, onGemmaFolder: () -> Unit
+    onGemmaCancel: () -> Unit, onGemmaSuggest: (Photo) -> Unit, onGemmaDownload: () -> Unit, onGemmaFolder: () -> Unit, onGemmaDirect: () -> Unit
 ) {
     var filter by rememberSaveable { mutableStateOf("All") }
     var query by rememberSaveable { mutableStateOf("") }
@@ -345,7 +358,7 @@ private fun LibraryScreen(
             onRemove = { onRemove(photo); selected = null },
             onSuggest = { onGemmaSuggest(photo) }, onGemmaCancel = onGemmaCancel)
     }
-    if (settings) SettingsDialog(prefs, gemma, learning, onChange, { settings = false }, onNotifications, onGemmaInstall, onGemmaRemove, onGemmaCancel, onGemmaDownload, onGemmaFolder)
+    if (settings) SettingsDialog(prefs, gemma, learning, onChange, { settings = false }, onNotifications, onGemmaInstall, onGemmaRemove, onGemmaCancel, onGemmaDownload, onGemmaFolder, onGemmaDirect)
 }
 
 @Composable
@@ -552,7 +565,7 @@ private fun StyleOptions(style: String, strength: Int, onStyle: (String) -> Unit
 
 @Composable
 private fun SettingsDialog(prefs: Preferences, gemma: GemmaStatus, learning: LocalLearning, onChange: (Preferences) -> Unit, onDismiss: () -> Unit,
-                           onNotifications: () -> Unit, onGemmaInstall: () -> Unit, onGemmaRemove: () -> Unit, onGemmaCancel: () -> Unit, onGemmaDownload: () -> Unit, onGemmaFolder: () -> Unit) {
+                           onNotifications: () -> Unit, onGemmaInstall: () -> Unit, onGemmaRemove: () -> Unit, onGemmaCancel: () -> Unit, onGemmaDownload: () -> Unit, onGemmaFolder: () -> Unit, onGemmaDirect: () -> Unit) {
     var style by remember { mutableStateOf(prefs.style) }
     var strength by remember { mutableIntStateOf(prefs.strength) }
     var keepGps by remember { mutableStateOf(prefs.keepGps) }
@@ -582,6 +595,8 @@ private fun SettingsDialog(prefs: Preferences, gemma: GemmaStatus, learning: Loc
                     if (gemma.checksum.isNotBlank()) Text("SHA-256: ${gemma.checksum}", style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = onGemmaRemove, enabled = !gemma.busy) { Text(stringResource(R.string.gemma_remove)) }
                 } else {
+                    Button(onClick = onGemmaDirect, enabled = !gemma.busy) { Text(stringResource(R.string.gemma_use_existing)) }
+                    Text(stringResource(R.string.gemma_direct_info), style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = onGemmaFolder, enabled = !gemma.busy) { Text(stringResource(R.string.gemma_connect_folder)) }
                     Text(stringResource(R.string.gemma_connect_folder_info), style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = onGemmaInstall, enabled = !gemma.busy) { Text(stringResource(R.string.gemma_install)) }

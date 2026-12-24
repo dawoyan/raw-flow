@@ -45,6 +45,22 @@ class GemmaAdvisor(private val app: RawFlowApp) {
     private var job: Job? = null
     private fun savedUri(): Uri? = prefs.getString("uri", null)?.let(Uri::parse)
     private val downloads get() = app.getSystemService(DownloadManager::class.java)
+    private val directModel get() = java.io.File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "Shared/gemma-4-e2b.litertlm")
+    private fun directAvailable(): Boolean = Environment.isExternalStorageManager() &&
+        directModel.isFile && directModel.canRead() && directModel.length() == MODEL_BYTES
+    fun connectDirect() {
+        if (_state.value.busy) return
+        if (!Environment.isExternalStorageManager()) {
+            _state.update { it.copy(photoId = null, error = "Allow file access to use the existing shared Gemma model") }
+            return
+        }
+        if (!directAvailable()) {
+            _state.update { it.copy(photoId = null, error = "Cannot read a complete Gemma 4 E2B model at Documents/Shared/gemma-4-e2b.litertlm") }
+            return
+        }
+        prefs.edit().putBoolean("direct_model", true).apply()
+        _state.value = GemmaStatus(modelInstalled = true, filePresent = true)
+    }
     private fun usable(uri: Uri): Boolean = runCatching {
         val downloadId = prefs.getLong("installed_download_id", -1L)
         val isDownloaded = downloadId >= 0 && downloads.getUriForDownloadedFile(downloadId) == uri
@@ -53,7 +69,9 @@ class GemmaAdvisor(private val app: RawFlowApp) {
             app.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize == MODEL_BYTES } == true
     }.getOrDefault(false)
     init {
-        savedUri()?.let { if (usable(it)) _state.value = GemmaStatus(modelInstalled = true, filePresent = true) }
+        if (prefs.getBoolean("direct_model", false) && directAvailable()) {
+            _state.value = GemmaStatus(modelInstalled = true, filePresent = true)
+        } else savedUri()?.let { if (usable(it)) _state.value = GemmaStatus(modelInstalled = true, filePresent = true) }
         prefs.getLong("pending_download_id", -1L).takeIf { it >= 0 }?.let(::watchDownload)
     }
     fun cancel() {
@@ -141,7 +159,7 @@ class GemmaAdvisor(private val app: RawFlowApp) {
                 ?: error("Could not open the shared Gemma 4 E2B file. Check its name and that it is complete.")
             val oldGrant = prefs.getString("folder_grant", null)?.let(Uri::parse)
             oldGrant?.takeIf { it != tree }?.let { runCatching { app.contentResolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
-            prefs.edit().remove("installed_download_id").putString("uri", document.toString()).putString("folder_grant", tree.toString()).apply()
+            prefs.edit().remove("direct_model").remove("installed_download_id").putString("uri", document.toString()).putString("folder_grant", tree.toString()).apply()
             _state.value = GemmaStatus(modelInstalled = true, filePresent = true)
         } catch (e: Exception) { _state.update { it.copy(photoId = null, error = e.message ?: "Could not access the shared folder") } }
     }
@@ -153,7 +171,7 @@ class GemmaAdvisor(private val app: RawFlowApp) {
             require(usable(uri)) { "Shared Gemma is missing, inaccessible or incomplete" }
             savedUri()?.takeIf { it != uri }?.let { runCatching { app.contentResolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
             prefs.getString("folder_grant", null)?.let { old -> runCatching { app.contentResolver.releasePersistableUriPermission(Uri.parse(old), Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
-            prefs.edit().remove("folder_grant").remove("installed_download_id").putString("uri", uri.toString()).apply()
+            prefs.edit().remove("direct_model").remove("folder_grant").remove("installed_download_id").putString("uri", uri.toString()).apply()
             _state.value = GemmaStatus(modelInstalled = true, filePresent = true)
         } catch (e: Exception) { _state.update { it.copy(photoId = null, error = e.message ?: "Could not access shared Gemma") } }
     }
@@ -161,7 +179,7 @@ class GemmaAdvisor(private val app: RawFlowApp) {
         if (_state.value.busy) return
         savedUri()?.let { runCatching { app.contentResolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
         prefs.getString("folder_grant", null)?.let { old -> runCatching { app.contentResolver.releasePersistableUriPermission(Uri.parse(old), Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
-        prefs.edit().remove("uri").remove("folder_grant").remove("installed_download_id").apply()
+        prefs.edit().remove("uri").remove("direct_model").remove("folder_grant").remove("installed_download_id").apply()
         _state.value = GemmaStatus()
     }
     fun suggest(photo: Photo) {
@@ -174,12 +192,15 @@ class GemmaAdvisor(private val app: RawFlowApp) {
                         val memory = ActivityManager.MemoryInfo()
                         requireNotNull(app.getSystemService(ActivityManager::class.java)).getMemoryInfo(memory)
                         require(memory.totalMem >= 6L * 1024 * 1024 * 1024 && !memory.lowMemory) { "Insufficient memory for local Gemma" }
-                        val uri = savedUri() ?: error("Select shared Gemma in Settings")
-                        require(usable(uri)) { "Shared Gemma is missing, inaccessible or incomplete" }
+                        val useDirect = prefs.getBoolean("direct_model", false) && directAvailable()
+                        val uri = if (useDirect) null else savedUri()
+                        require(useDirect || (uri != null && usable(uri))) { "Shared Gemma is missing, inaccessible or incomplete" }
                         val bitmap = boundedBitmap(ImageDecoder.createSource(java.io.File(photo.path)), 512)
                         val bytes = try { ByteArrayOutputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it); it.toByteArray() } } finally { bitmap.recycle() }
-                        app.contentResolver.openFileDescriptor(uri, "r")!!.use { fd ->
-                            val engine = Engine(EngineConfig(modelPath = "/proc/self/fd/${fd.fd}", backend = Backend.CPU(), visionBackend = Backend.CPU(), maxNumTokens = 2048, cacheDir = app.cacheDir.path))
+                        val descriptor = if (useDirect) null else app.contentResolver.openFileDescriptor(requireNotNull(uri), "r") ?: error("Cannot read shared model")
+                        descriptor.use { fd ->
+                            val modelPath = if (useDirect) directModel.absolutePath else "/proc/self/fd/${requireNotNull(fd).fd}"
+                            val engine = Engine(EngineConfig(modelPath = modelPath, backend = Backend.CPU(), visionBackend = Backend.CPU(), maxNumTokens = 2048, cacheDir = app.cacheDir.path))
                             try {
                                 engine.initialize()
                                 engine.createConversation().use { conversation ->
