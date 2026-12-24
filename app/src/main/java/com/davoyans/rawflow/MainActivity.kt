@@ -400,7 +400,7 @@ private fun PreviewImage(photo: Photo, cache: ThumbnailCache, edge: Int, origina
 private fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences, gemma: GemmaStatus, onDismiss: () -> Unit,
                         onCancel: () -> Unit, onRequeue: (String, Int) -> Unit, onShare: () -> Unit, onOpen: () -> Unit,
                         onRemove: () -> Unit, onSuggest: () -> Unit, onGemmaCancel: () -> Unit) {
-    var original by rememberSaveable(photo.id) { mutableStateOf(false) }
+    var comparisonMode by rememberSaveable(photo.id) { mutableStateOf("compare") }
     var confirmCancel by remember { mutableStateOf(false) }
     var reprocess by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
@@ -411,13 +411,34 @@ private fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences,
                     Text(photo.displayName, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 2)
                     TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
                 }
-                PreviewImage(photo, cache, 1600, original, Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 450.dp).aspectRatio(1f)
-                    .clip(RoundedCornerShape(12.dp)), ContentScale.Fit)
                 if (photo.state == "Ready") {
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = original, onClick = { original = true }, label = { Text(stringResource(R.string.original)) })
-                        FilterChip(selected = !original, onClick = { original = false }, label = { Text(stringResource(R.string.output)) })
+                        listOf("compare" to R.string.compare, "before" to R.string.before, "after" to R.string.after).forEach { (mode, label) ->
+                            FilterChip(selected = comparisonMode == mode, onClick = { comparisonMode = mode }, label = { Text(stringResource(label)) })
+                        }
                     }
+                    if (comparisonMode == "compare") {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(true, false).forEach { isBefore ->
+                                Column(Modifier.weight(1f)) {
+                                    Text(stringResource(if (isBefore) R.string.before else R.string.after), style = MaterialTheme.typography.titleSmall)
+                                    PreviewImage(photo, cache, 1200, isBefore, Modifier.fillMaxWidth().aspectRatio(0.8f)
+                                        .clip(RoundedCornerShape(12.dp)).clickable { comparisonMode = if (isBefore) "before" else "after" }, ContentScale.Fit)
+                                }
+                            }
+                        }
+                        Text(stringResource(R.string.compare_hint), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                    } else {
+                        val showBefore = comparisonMode == "before"
+                        Text(stringResource(if (showBefore) R.string.before else R.string.after), style = MaterialTheme.typography.titleSmall)
+                        PreviewImage(photo, cache, 1600, showBefore, Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 450.dp).aspectRatio(1f)
+                            .clip(RoundedCornerShape(12.dp)), ContentScale.Fit)
+                    }
+                } else {
+                    Text(stringResource(R.string.before), style = MaterialTheme.typography.titleSmall)
+                    PreviewImage(photo, cache, 1600, true, Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 450.dp).aspectRatio(1f)
+                        .clip(RoundedCornerShape(12.dp)), ContentScale.Fit)
+                    Text(stringResource(R.string.after_pending), style = MaterialTheme.typography.bodySmall)
                 }
                 Text(stringResource(stateLabel(photo.state)), style = MaterialTheme.typography.titleMedium)
                 Text(stringResource(R.string.style_setting) + ": " + stringResource(styleLabel(photo.style)))
@@ -496,7 +517,7 @@ private fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences,
         AlertDialog(onDismissRequest = { reprocess = false },
             title = { Text(stringResource(R.string.processing_settings)) },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) { StyleOptions(style, strength, { style = it }, { strength = it }) } },
-            confirmButton = { TextButton(onClick = { onRequeue(style, strength); reprocess = false; original = false }) { Text(stringResource(R.string.process)) } },
+            confirmButton = { TextButton(onClick = { onRequeue(style, strength); reprocess = false; comparisonMode = "compare" }) { Text(stringResource(R.string.process)) } },
             dismissButton = { TextButton(onClick = { reprocess = false }) { Text(stringResource(R.string.close)) } })
     }
 }

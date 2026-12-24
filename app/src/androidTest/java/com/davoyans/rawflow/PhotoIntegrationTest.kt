@@ -69,6 +69,19 @@ class PhotoIntegrationTest {
         } finally { db.close() }
     }
 
+    @Test fun missingProcessedPhotoIsNotShownAsOriginal() = runBlocking {
+        val source = File.createTempFile("before", ".jpg", context.cacheDir)
+        try {
+            val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+            source.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+            bitmap.recycle()
+            val photo = Photo(sha256 = "missing-output", path = source.path, importedAt = 1, state = "Ready")
+            val cache = ThumbnailCache(context)
+            assertNotNull(cache.load(photo, 128, original = true))
+            assertNull(cache.load(photo, 128, original = false))
+        } finally { source.delete() }
+    }
+
     @Test fun exportRotatesPixelsAndDoesNotCopyGps() = runBlocking {
         val src = File.createTempFile("oriented", ".jpg", context.cacheDir)
         val out = File.createTempFile("processed", ".jpg", context.cacheDir)

@@ -76,4 +76,9 @@
     <string name="strength">Интенсивность: %1$d%%</string>
     <string name="no_correction">Коррекция не требуется</string>
     <string name="photos_added">Добавлено фото: %1$d</string>
+    <string name="compare">Сравнить</string>
+    <string name="before">До</string>
+    <string name="after">После</string>
+    <string name="compare_hint">Нажмите на фото, чтобы увеличить его.</string>
+    <string name="after_pending">Обработанное фото появится после завершения обработки.</string>
 </resources>

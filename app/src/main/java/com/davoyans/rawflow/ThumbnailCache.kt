@@ -19,7 +19,9 @@ class ThumbnailCache(private val context: Context) {
 
     suspend fun load(photo: Photo, edge: Int, original: Boolean = false): Bitmap? {
         val size = edge.coerceIn(128, 2048)
-        val output = photo.outputUri.takeIf { photo.state == "Ready" && !original }
+        val wantsOutput = photo.state == "Ready" && !original
+        val output = photo.outputUri.takeIf { wantsOutput }
+        if (wantsOutput && output == null) return null
         val key = "${photo.sha256}:${photo.revision}:$output:$size"
         cache.get(key)?.let { return it }
         return withContext(Dispatchers.IO) {

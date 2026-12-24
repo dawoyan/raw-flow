@@ -76,4 +76,9 @@
     <string name="strength">Ուժգնություն՝ %1$d%%</string>
     <string name="no_correction">Ուղղում անհրաժեշտ չէ</string>
     <string name="photos_added">Ավելացվել է %1$d լուսանկար</string>
+    <string name="compare">Համեմատել</string>
+    <string name="before">Մինչև</string>
+    <string name="after">Հետո</string>
+    <string name="compare_hint">Հպեք լուսանկարին՝ այն ավելի մեծ տեսնելու համար։</string>
+    <string name="after_pending">Մշակված լուսանկարը կհայտնվի մշակման ավարտից հետո։</string>
 </resources>

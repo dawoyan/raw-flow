@@ -76,4 +76,9 @@
     <string name="strength">Strength: %1$d%%</string>
     <string name="no_correction">No correction needed</string>
     <string name="photos_added">%1$d photos added</string>
+    <string name="compare">Compare</string>
+    <string name="before">Before</string>
+    <string name="after">After</string>
+    <string name="compare_hint">Tap either photo to view it larger.</string>
+    <string name="after_pending">The processed photo will appear when processing finishes.</string>
 </resources>
