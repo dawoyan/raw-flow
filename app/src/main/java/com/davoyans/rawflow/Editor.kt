@@ -317,8 +317,9 @@ private fun ToolSlider(tool: Tool, value: Int, onStart: () -> Unit, onChange: (I
     val resetLabel = stringResource(R.string.zoom_reset) + ": " + label
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(112.dp))
-        Slider(value = value.toFloat(), valueRange = tool.min.toFloat()..100f, modifier = Modifier.weight(1f).padding(horizontal = 6.dp).testTag("tool-${tool.name}").semantics { contentDescription = label },
+        Slider(value = value.toFloat(), valueRange = tool.min.toFloat()..100f, modifier = Modifier.weight(1f).padding(start = 6.dp, end = 12.dp).testTag("tool-${tool.name}").semantics { contentDescription = label },
             onValueChange = { if (!dragging) { dragging = true; onStart() }; onChange(it.roundToInt()) }, onValueChangeFinished = { dragging = false })
+        // The slider reacts 10 dp beyond its ends; the gap keeps that off the number.
         // Tapping the number puts the slider back to zero.
         TextButton(onClick = { onStart(); onChange(0) }, enabled = value != 0, contentPadding = PaddingValues(0.dp),
             modifier = Modifier.width(52.dp).testTag("value-${tool.name}").semantics { contentDescription = resetLabel }) { Text(signed(value)) }
