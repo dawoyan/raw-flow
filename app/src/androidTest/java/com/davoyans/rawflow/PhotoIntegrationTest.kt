@@ -97,6 +97,10 @@ class PhotoIntegrationTest {
             assertEquals("Test Camera", outputExif.getAttribute(ExifInterface.TAG_MAKE))
             assertEquals("2026:12:23 09:45:38", outputExif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL))
             assertEquals(ExifInterface.ORIENTATION_NORMAL, outputExif.getAttributeInt(ExifInterface.TAG_ORIENTATION, 0))
+            ImageProcessor().process(photo, out, keepGps = true) { }
+            val keptGps = requireNotNull(ExifInterface(out.path).latLong)
+            assertEquals(40.1, keptGps[0], 0.0001)
+            assertEquals(44.5, keptGps[1], 0.0001)
             assertArrayEquals(original, src.readBytes())
             assertTrue(progress.zipWithNext().all { (a,b) -> a <= b })
             val thumb = requireNotNull(ThumbnailCache(context).load(photo, 128))

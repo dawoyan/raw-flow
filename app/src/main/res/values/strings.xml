@@ -49,7 +49,7 @@
     <string name="portrait">Portrait</string>
     <string name="mono">Black and white</string>
     <string name="output_size">Maximum output edge</string>
-    <string name="privacy_info">JPEG and HEIF only. New JPEGs are exported to Pictures/RawFlow with no copied source metadata. Capture time is used for naming and sorting. The source is never changed. RAW/ARW is not supported. Gemma is optional and local.</string>
+    <string name="privacy_info">JPEG and HEIF exports retain selected camera metadata. GPS is removed by default. Originals are never changed. RAW/ARW is not supported.</string>
     <string name="enable_notifications">Enable progress notifications</string>
     <string name="save">Save</string>
     <string name="retry_later">Cleanup is in progress. Try again shortly.</string>
@@ -70,4 +70,6 @@
     <string name="gemma_recommendation">Suggested style: %1$s</string>
     <string name="gemma_apply">Apply suggested style</string>
     <string name="removing">Removing</string>
+    <string name="keep_gps">Keep GPS location in exported photos</string>
+    <string name="import_date">Import date</string>
 </resources>

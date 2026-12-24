@@ -49,7 +49,7 @@
     <string name="portrait">Портрет</string>
     <string name="mono">Чёрно-белый</string>
     <string name="output_size">Максимальная сторона</string>
-    <string name="privacy_info">Только JPEG и HEIF. Новые JPEG сохраняются в Pictures/RawFlow без копирования исходных метаданных. Время съёмки используется для имени и сортировки. Оригинал не изменяется. RAW/ARW не поддерживается. Gemma — необязательная локальная модель.</string>
+    <string name="privacy_info">JPEG и HEIF сохраняют отдельные данные камеры. GPS по умолчанию удаляется. Оригиналы не изменяются. RAW/ARW не поддерживается.</string>
     <string name="enable_notifications">Включить уведомления об обработке</string>
     <string name="save">Сохранить</string>
     <string name="retry_later">Выполняется очистка. Повторите чуть позже.</string>
@@ -70,4 +70,6 @@
     <string name="gemma_recommendation">Рекомендация: %1$s</string>
     <string name="gemma_apply">Применить стиль</string>
     <string name="removing">Удаление</string>
+    <string name="keep_gps">Сохранять геолокацию в экспортированных фото</string>
+    <string name="import_date">Дата импорта</string>
 </resources>

@@ -117,19 +117,20 @@ class RawFlowApp : Application() {
     }
 }
 
-data class Preferences(val style: String = "Natural", val maxEdge: Int = 4096, val paused: Boolean = false)
+data class Preferences(val style: String = "Natural", val maxEdge: Int = 4096, val paused: Boolean = false, val keepGps: Boolean = false)
 
 class FlowSettings(context: Context) {
     private val prefs = context.getSharedPreferences("rawflow_settings", Context.MODE_PRIVATE)
     private val _values = MutableStateFlow(Preferences(
         prefs.getString("style", "Natural") ?: "Natural",
         prefs.getInt("maxEdge", 4096),
-        prefs.getBoolean("paused", false)
+        prefs.getBoolean("paused", false),
+        prefs.getBoolean("keepGps", false)
     ))
     val values = _values.asStateFlow()
-    fun change(style: String = values.value.style, maxEdge: Int = values.value.maxEdge, paused: Boolean = values.value.paused) {
-        _values.value = Preferences(style, maxEdge, paused)
-        prefs.edit().putString("style", style).putInt("maxEdge", maxEdge).putBoolean("paused", paused).commit()
+    fun change(style: String = values.value.style, maxEdge: Int = values.value.maxEdge, paused: Boolean = values.value.paused, keepGps: Boolean = values.value.keepGps) {
+        _values.value = Preferences(style, maxEdge, paused, keepGps)
+        prefs.edit().putString("style", style).putInt("maxEdge", maxEdge).putBoolean("paused", paused).putBoolean("keepGps", keepGps).commit()
     }
 }
 

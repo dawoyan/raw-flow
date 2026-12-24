@@ -81,7 +81,7 @@ class MainActivity : ComponentActivity() {
                     photos, preferences, importing, app.thumbnails, gemma,
                     onImport = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     onFiles = { files.launch(arrayOf("image/*")) },
-                    onChange = { app.settings.change(it.style, it.maxEdge, it.paused); if (!it.paused) app.schedule() },
+                    onChange = { app.settings.change(it.style, it.maxEdge, it.paused, it.keepGps); if (!it.paused) app.schedule() },
                     onCancel = { id -> scope.launch { app.db.photos().cancel(id); app.schedule() } },
                     onRequeue = { photo, style, size ->
                         scope.launch {
@@ -392,7 +392,7 @@ private fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences,
                 Text(stringResource(R.string.style_setting) + ": " + stringResource(styleLabel(photo.style)))
                 if (photo.width > 0) Text("${photo.width} × ${photo.height}")
                 val date = java.util.Date(photo.capturedAt.takeIf { it > 0 } ?: photo.importedAt)
-                Text(java.text.DateFormat.getDateTimeInstance().format(date), style = MaterialTheme.typography.bodySmall)
+                Text((if (photo.capturedAt <= 0) stringResource(R.string.import_date) + ": " else "") + java.text.DateFormat.getDateTimeInstance().format(date), style = MaterialTheme.typography.bodySmall)
                 photo.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (photo.state == "Ready" && photo.analysis.isBlank()) {
                     Text(stringResource(R.string.legacy_copy), style = MaterialTheme.typography.bodySmall)
@@ -491,6 +491,7 @@ private fun SettingsDialog(prefs: Preferences, gemma: GemmaStatus, onChange: (Pr
                            onNotifications: () -> Unit, onGemmaInstall: () -> Unit, onGemmaRemove: () -> Unit, onGemmaCancel: () -> Unit) {
     var style by remember { mutableStateOf(prefs.style) }
     var edge by remember { mutableStateOf(prefs.maxEdge) }
+    var keepGps by remember { mutableStateOf(prefs.keepGps) }
     AlertDialog(onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.settings)) },
         text = {
@@ -498,6 +499,10 @@ private fun SettingsDialog(prefs: Preferences, gemma: GemmaStatus, onChange: (Pr
                 StyleOptions(style, edge, { style = it }, { edge = it })
                 Spacer(Modifier.height(12.dp))
                 Text(stringResource(R.string.privacy_info), style = MaterialTheme.typography.bodySmall)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = keepGps, onCheckedChange = { keepGps = it })
+                    Text(stringResource(R.string.keep_gps))
+                }
                 TextButton(onClick = onNotifications) { Text(stringResource(R.string.enable_notifications)) }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Text(stringResource(R.string.gemma_title), fontWeight = FontWeight.SemiBold)
@@ -516,6 +521,6 @@ private fun SettingsDialog(prefs: Preferences, gemma: GemmaStatus, onChange: (Pr
                 if (gemma.photoId == null) gemma.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
-        confirmButton = { TextButton(onClick = { onChange(prefs.copy(style = style, maxEdge = edge)); onDismiss() }) { Text(stringResource(R.string.save)) } },
+        confirmButton = { TextButton(onClick = { onChange(prefs.copy(style = style, maxEdge = edge, keepGps = keepGps)); onDismiss() }) { Text(stringResource(R.string.save)) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } })
 }

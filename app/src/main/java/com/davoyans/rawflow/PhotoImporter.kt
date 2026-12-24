@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -172,7 +173,13 @@ class PhotoImporter(private val app: RawFlowApp) {
             }
             if (dao.byHash(hash) != null) return "duplicate"
             val info = inspectPhoto(temp)
-            val (mime, width, height, captureTime) = info
+            val (mime, width, height, exifTime) = info
+            val mediaTime = runCatching {
+                resolver.query(uri, arrayOf(MediaStore.Images.Media.DATE_TAKEN), null, null, null)?.use {
+                    if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else 0L
+                } ?: 0L
+            }.getOrDefault(0L)
+            val captureTime = listOf(exifTime, mediaTime).firstOrNull { it > 0 } ?: 0L
             val ext = if (mime == "image/jpeg") "jpg" else "heic"
             val dest = File(importDir, "$hash.$ext")
             if (!temp.renameTo(dest)) error("Cannot save imported photo")

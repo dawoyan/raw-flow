@@ -49,7 +49,7 @@
     <string name="portrait">Դիմանկար</string>
     <string name="mono">Սև ու սպիտակ</string>
     <string name="output_size">Առավելագույն կողմը</string>
-    <string name="privacy_info">Միայն JPEG և HEIF։ Նոր JPEG-ները պահվում են Pictures/RawFlow-ում առանց սկզբնական մետատվյալների պատճենման։ Նկարահանման ժամանակը օգտագործվում է անվանման համար։ Բնօրինակը չի փոխվում։ RAW/ARW չի աջակցվում։ Gemma-ն ընտրովի տեղային մոդել է։</string>
+    <string name="privacy_info">JPEG և HEIF արտահանումները պահպանում են տեսախցիկի որոշ տվյալներ։ GPS-ը լռելյայն հեռացվում է։ Բնօրինակները չեն փոխվում։ RAW/ARW չի աջակցվում։</string>
     <string name="enable_notifications">Միացնել մշակման ծանուցումները</string>
     <string name="save">Պահպանել</string>
     <string name="retry_later">Մաքրում է կատարվում։ Կրկնեք մի փոքր ուշ։</string>
@@ -70,4 +70,6 @@
     <string name="gemma_recommendation">Առաջարկվող ոճ՝ %1$s</string>
     <string name="gemma_apply">Կիրառել ոճը</string>
     <string name="removing">Հեռացվում է</string>
+    <string name="keep_gps">Պահպանել GPS տեղադրությունը արտահանված լուսանկարներում</string>
+    <string name="import_date">Ներմուծման ամսաթիվ</string>
 </resources>

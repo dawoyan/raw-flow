@@ -86,7 +86,7 @@ fun boundedBitmap(source: ImageDecoder.Source, maxEdge: Int, mutable: Boolean = 
 data class ProcessedImage(val analysis: String)
 
 class ImageProcessor {
-    suspend fun process(photo: Photo, output: File, checkpoint: suspend (Int) -> Unit): ProcessedImage {
+    suspend fun process(photo: Photo, output: File, keepGps: Boolean = false, checkpoint: suspend (Int) -> Unit): ProcessedImage {
         checkpoint(5)
         val file = File(photo.path)
         require(file.isFile) { "Original private copy is missing" }
@@ -128,6 +128,7 @@ class ImageProcessor {
             val sourceExif = ExifInterface(file.path)
             val outputExif = ExifInterface(output.path)
             for (tag in SAFE_EXIF_TAGS) sourceExif.getAttribute(tag)?.let { outputExif.setAttribute(tag, it) }
+            if (keepGps) for (tag in GPS_EXIF_TAGS) sourceExif.getAttribute(tag)?.let { outputExif.setAttribute(tag, it) }
             outputExif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
             outputExif.saveAttributes()
             checkpoint(90)
@@ -146,4 +147,13 @@ private val SAFE_EXIF_TAGS = listOf(
     ExifInterface.TAG_SUBSEC_TIME, ExifInterface.TAG_SUBSEC_TIME_ORIGINAL, ExifInterface.TAG_SUBSEC_TIME_DIGITIZED,
     ExifInterface.TAG_MAKE, ExifInterface.TAG_MODEL, ExifInterface.TAG_EXPOSURE_TIME, ExifInterface.TAG_F_NUMBER,
     ExifInterface.TAG_ISO_SPEED_RATINGS, ExifInterface.TAG_FOCAL_LENGTH, ExifInterface.TAG_FLASH, ExifInterface.TAG_WHITE_BALANCE
+)
+
+private val GPS_EXIF_TAGS = listOf(
+    ExifInterface.TAG_GPS_LATITUDE, ExifInterface.TAG_GPS_LATITUDE_REF,
+    ExifInterface.TAG_GPS_LONGITUDE, ExifInterface.TAG_GPS_LONGITUDE_REF,
+    ExifInterface.TAG_GPS_ALTITUDE, ExifInterface.TAG_GPS_ALTITUDE_REF,
+    ExifInterface.TAG_GPS_TIMESTAMP, ExifInterface.TAG_GPS_DATESTAMP,
+    ExifInterface.TAG_GPS_PROCESSING_METHOD, ExifInterface.TAG_GPS_SPEED, ExifInterface.TAG_GPS_SPEED_REF,
+    ExifInterface.TAG_GPS_IMG_DIRECTION, ExifInterface.TAG_GPS_IMG_DIRECTION_REF
 )
