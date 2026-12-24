@@ -80,6 +80,8 @@ class PhotoIntegrationTest {
             ExifInterface(src.path).apply {
                 setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
                 setLatLong(40.1, 44.5)
+                setAttribute(ExifInterface.TAG_MAKE, "Test Camera")
+                setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, "2026:12:23 09:45:38")
                 saveAttributes()
             }
             val original = src.readBytes()
@@ -90,7 +92,11 @@ class PhotoIntegrationTest {
             assertEquals(240, output.width)
             assertEquals(320, output.height)
             output.recycle()
-            assertNull(ExifInterface(out.path).latLong)
+            val outputExif = ExifInterface(out.path)
+            assertNull(outputExif.latLong)
+            assertEquals("Test Camera", outputExif.getAttribute(ExifInterface.TAG_MAKE))
+            assertEquals("2026:12:23 09:45:38", outputExif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL))
+            assertEquals(ExifInterface.ORIENTATION_NORMAL, outputExif.getAttributeInt(ExifInterface.TAG_ORIENTATION, 0))
             assertArrayEquals(original, src.readBytes())
             assertTrue(progress.zipWithNext().all { (a,b) -> a <= b })
             val thumb = requireNotNull(ThumbnailCache(context).load(photo, 128))

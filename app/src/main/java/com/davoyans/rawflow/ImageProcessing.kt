@@ -3,6 +3,7 @@ package com.davoyans.rawflow
 import android.graphics.Bitmap
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
+import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import kotlin.math.*
 
@@ -123,8 +124,12 @@ class ImageProcessor {
                 check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) { "JPEG encoding failed" }
                 it.fd.sync()
             }
-            // Encoding only pixels creates new JPEG data without copying source EXIF,
-            // GPS, XMP, maker notes or other private source metadata.
+            // Copy only the documented camera fields. Never copy GPS or opaque metadata.
+            val sourceExif = ExifInterface(file.path)
+            val outputExif = ExifInterface(output.path)
+            for (tag in SAFE_EXIF_TAGS) sourceExif.getAttribute(tag)?.let { outputExif.setAttribute(tag, it) }
+            outputExif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+            outputExif.saveAttributes()
             checkpoint(90)
             return ProcessedImage(listOf(
                 stats.mean.roundToInt(), stats.low, stats.high,
@@ -134,3 +139,11 @@ class ImageProcessor {
         } finally { bitmap.recycle() }
     }
 }
+
+private val SAFE_EXIF_TAGS = listOf(
+    ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED,
+    ExifInterface.TAG_OFFSET_TIME, ExifInterface.TAG_OFFSET_TIME_ORIGINAL, ExifInterface.TAG_OFFSET_TIME_DIGITIZED,
+    ExifInterface.TAG_SUBSEC_TIME, ExifInterface.TAG_SUBSEC_TIME_ORIGINAL, ExifInterface.TAG_SUBSEC_TIME_DIGITIZED,
+    ExifInterface.TAG_MAKE, ExifInterface.TAG_MODEL, ExifInterface.TAG_EXPOSURE_TIME, ExifInterface.TAG_F_NUMBER,
+    ExifInterface.TAG_ISO_SPEED_RATINGS, ExifInterface.TAG_FOCAL_LENGTH, ExifInterface.TAG_FLASH, ExifInterface.TAG_WHITE_BALANCE
+)
