@@ -61,8 +61,8 @@ class EditorTest {
         val slider = compose.onNodeWithTag("tool-Exposure").getUnclippedBoundsInRoot()
         val value = compose.onNodeWithTag("value-Exposure").getUnclippedBoundsInRoot()
         val next = compose.onNodeWithTag("tool-Contrast").getUnclippedBoundsInRoot()
-        assertTrue("slider and its value overlap", slider.right <= value.left)
-        assertTrue("sliders overlap", slider.bottom <= next.top)
+        assertTrue("slider and its value overlap: $slider $value", slider.right <= value.left)
+        assertTrue("sliders overlap: $slider $next", slider.bottom <= next.top)
     }
 
     @Test fun draggedSliderIsSavedAndCanBeUndone() {
