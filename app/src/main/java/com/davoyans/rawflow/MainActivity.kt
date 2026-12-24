@@ -116,6 +116,7 @@ class MainActivity : ComponentActivity() {
                     onRemove = app.importer::remove,
                     onGemmaInstall = { modelFile.launch(arrayOf("*/*")) },
                     onGemmaRemove = app.gemma::remove,
+                    onGemmaDownload = app.gemma::download,
                     onGemmaCancel = app.gemma::cancel,
                     onGemmaSuggest = app.gemma::suggest
                 )
@@ -231,7 +232,7 @@ private fun LibraryScreen(
     onCancel: (Long) -> Unit, onRequeue: (Photo, String, Int) -> Unit,
     onShare: (Photo) -> Unit, onOpen: (Photo) -> Unit, onNotifications: () -> Unit,
     onResumeImports: () -> Unit, onRemove: (Photo) -> Unit, onGemmaInstall: () -> Unit, onGemmaRemove: () -> Unit,
-    onGemmaCancel: () -> Unit, onGemmaSuggest: (Photo) -> Unit
+    onGemmaCancel: () -> Unit, onGemmaSuggest: (Photo) -> Unit, onGemmaDownload: () -> Unit
 ) {
     var filter by rememberSaveable { mutableStateOf("All") }
     var query by rememberSaveable { mutableStateOf("") }
@@ -342,7 +343,7 @@ private fun LibraryScreen(
             onRemove = { onRemove(photo); selected = null },
             onSuggest = { onGemmaSuggest(photo) }, onGemmaCancel = onGemmaCancel)
     }
-    if (settings) SettingsDialog(prefs, gemma, onChange, { settings = false }, onNotifications, onGemmaInstall, onGemmaRemove, onGemmaCancel)
+    if (settings) SettingsDialog(prefs, gemma, onChange, { settings = false }, onNotifications, onGemmaInstall, onGemmaRemove, onGemmaCancel, onGemmaDownload)
 }
 
 @Composable
@@ -537,7 +538,7 @@ private fun StyleOptions(style: String, strength: Int, onStyle: (String) -> Unit
 
 @Composable
 private fun SettingsDialog(prefs: Preferences, gemma: GemmaStatus, onChange: (Preferences) -> Unit, onDismiss: () -> Unit,
-                           onNotifications: () -> Unit, onGemmaInstall: () -> Unit, onGemmaRemove: () -> Unit, onGemmaCancel: () -> Unit) {
+                           onNotifications: () -> Unit, onGemmaInstall: () -> Unit, onGemmaRemove: () -> Unit, onGemmaCancel: () -> Unit, onGemmaDownload: () -> Unit) {
     var style by remember { mutableStateOf(prefs.style) }
     var strength by remember { mutableIntStateOf(prefs.strength) }
     var keepGps by remember { mutableStateOf(prefs.keepGps) }
@@ -557,6 +558,7 @@ private fun SettingsDialog(prefs: Preferences, gemma: GemmaStatus, onChange: (Pr
                 Text(stringResource(R.string.gemma_title), fontWeight = FontWeight.SemiBold)
                 Text(stringResource(R.string.gemma_info), style = MaterialTheme.typography.bodySmall)
                 if (gemma.busy && gemma.copying) {
+                    Text(stringResource(R.string.gemma_download_progress, gemma.progress), style = MaterialTheme.typography.bodySmall)
                     LinearProgressIndicator(progress = { gemma.progress / 100f }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
                     TextButton(onClick = onGemmaCancel) { Text(stringResource(R.string.cancel_processing)) }
                 } else if (gemma.modelInstalled) {
@@ -565,6 +567,8 @@ private fun SettingsDialog(prefs: Preferences, gemma: GemmaStatus, onChange: (Pr
                     TextButton(onClick = onGemmaRemove, enabled = !gemma.busy) { Text(stringResource(R.string.gemma_remove)) }
                 } else {
                     OutlinedButton(onClick = onGemmaInstall, enabled = !gemma.busy) { Text(stringResource(R.string.gemma_install)) }
+                    Button(onClick = onGemmaDownload, enabled = !gemma.busy) { Text(stringResource(R.string.gemma_download)) }
+                    Text(stringResource(R.string.gemma_download_info), style = MaterialTheme.typography.bodySmall)
                     if (gemma.filePresent) TextButton(onClick = onGemmaRemove, enabled = !gemma.busy) { Text(stringResource(R.string.gemma_remove)) }
                 }
                 if (gemma.photoId == null) gemma.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

@@ -81,4 +81,7 @@
     <string name="after">После</string>
     <string name="compare_hint">Нажмите на фото, чтобы увеличить его.</string>
     <string name="after_pending">Обработанное фото появится после завершения обработки.</string>
+    <string name="gemma_download">Скачать общую Gemma (2,59 ГБ)</string>
+    <string name="gemma_download_info">Только Wi-Fi. Модель сохраняется в Documents/Shared для других приложений.</string>
+    <string name="gemma_download_progress">Загрузка или проверка Gemma: %1$d%%</string>
 </resources>

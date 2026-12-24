@@ -81,4 +81,7 @@
     <string name="after">Հետո</string>
     <string name="compare_hint">Հպեք լուսանկարին՝ այն ավելի մեծ տեսնելու համար։</string>
     <string name="after_pending">Մշակված լուսանկարը կհայտնվի մշակման ավարտից հետո։</string>
+    <string name="gemma_download">Ներբեռնել ընդհանուր Gemma-ն (2,59 ԳԲ)</string>
+    <string name="gemma_download_info">Միայն Wi-Fi։ Մոդելը կպահվի Documents/Shared-ում՝ մյուս հավելվածների համար։</string>
+    <string name="gemma_download_progress">Gemma-ի ներբեռնում կամ ստուգում՝ %1$d%%</string>
 </resources>

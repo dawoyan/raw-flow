@@ -1,6 +1,9 @@
 package com.davoyans.rawflow
 
 import android.app.ActivityManager
+import android.app.DownloadManager
+import android.os.Environment
+import java.security.MessageDigest
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
@@ -20,6 +23,8 @@ data class GemmaStatus(
 
 private const val MODEL_ID = "primary:Documents/Shared/gemma-4-e2b.litertlm"
 private const val MODEL_BYTES = 2_588_147_712L
+private const val MODEL_SHA256 = "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c"
+private const val MODEL_URL = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/2e12bfd869b2962984f97a1f2a26807316d534cc/gemma-4-E2B-it.litertlm"
 
 /** Access the shared model through a persisted document grant; never copy or delete it. */
 class GemmaAdvisor(private val app: RawFlowApp) {
@@ -28,12 +33,90 @@ class GemmaAdvisor(private val app: RawFlowApp) {
     val state = _state.asStateFlow()
     private var job: Job? = null
     private fun savedUri(): Uri? = prefs.getString("uri", null)?.let(Uri::parse)
+    private val downloads get() = app.getSystemService(DownloadManager::class.java)
     private fun usable(uri: Uri): Boolean = runCatching {
-        DocumentsContract.getDocumentId(uri) == MODEL_ID &&
+        val downloadId = prefs.getLong("installed_download_id", -1L)
+        val isDownloaded = downloadId >= 0 && downloads.getUriForDownloadedFile(downloadId) == uri
+        val isSharedDocument = runCatching { DocumentsContract.getDocumentId(uri) == MODEL_ID }.getOrDefault(false)
+        (isDownloaded || isSharedDocument) &&
             app.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize == MODEL_BYTES } == true
     }.getOrDefault(false)
-    init { savedUri()?.let { if (usable(it)) _state.value = GemmaStatus(modelInstalled = true, filePresent = true) } }
-    fun cancel() { job?.cancel() }
+    init {
+        savedUri()?.let { if (usable(it)) _state.value = GemmaStatus(modelInstalled = true, filePresent = true) }
+        prefs.getLong("pending_download_id", -1L).takeIf { it >= 0 }?.let(::watchDownload)
+    }
+    fun cancel() {
+        val id = prefs.getLong("pending_download_id", -1L)
+        if (id >= 0) {
+            val running = runCatching { downloads.query(DownloadManager.Query().setFilterById(id))?.use { c ->
+                c.moveToFirst() && c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) != DownloadManager.STATUS_SUCCESSFUL
+            } == true }.getOrDefault(false)
+            if (running) runCatching { downloads.remove(id) }
+            prefs.edit().remove("pending_download_id").apply()
+        }
+        job?.cancel()
+    }
+    fun download() {
+        if (_state.value.busy || _state.value.modelInstalled) return
+        try {
+            val documents = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+            require(documents.usableSpace >= MODEL_BYTES + STORAGE_RESERVE) { "Not enough free space for the 2.59 GB model" }
+            val destination = java.io.File(documents, "Shared/gemma-4-e2b.litertlm")
+            require(!destination.exists()) { "A shared Gemma file already exists. Select it instead; it will not be overwritten." }
+            val request = DownloadManager.Request(Uri.parse(MODEL_URL))
+                .setTitle("Shared Gemma AI (2.59 GB)")
+                .setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI)
+                .setAllowedOverMetered(false)
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOCUMENTS, "Shared/gemma-4-e2b.litertlm")
+            val id = downloads.enqueue(request)
+            prefs.edit().putLong("pending_download_id", id).commit()
+            watchDownload(id)
+        } catch (e: Exception) { _state.update { it.copy(error = e.message ?: "Could not start model download") } }
+    }
+    private fun watchDownload(id: Long) {
+        _state.value = GemmaStatus(busy = true, copying = true)
+        job = app.scope.launch {
+            try {
+                while (true) {
+                    val row = withContext(Dispatchers.IO) {
+                        downloads.query(DownloadManager.Query().setFilterById(id))?.use { c ->
+                            if (!c.moveToFirst()) null else Triple(
+                                c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)),
+                                c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)),
+                                c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON)))
+                        }
+                    } ?: error("Download no longer available")
+                    _state.update { it.copy(progress = (row.second * 100 / MODEL_BYTES).toInt().coerceIn(0, 100)) }
+                    if (row.first == DownloadManager.STATUS_FAILED) error("Model download failed (code ${row.third}); check Wi-Fi and free space")
+                    if (row.first == DownloadManager.STATUS_SUCCESSFUL) break
+                    delay(1500)
+                }
+                val uri = downloads.getUriForDownloadedFile(id) ?: error("Downloaded model is unavailable")
+                val hash = withContext(Dispatchers.IO) {
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    app.contentResolver.openInputStream(uri)?.use { input ->
+                        val buffer = ByteArray(1024 * 1024)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            digest.update(buffer, 0, n)
+                        }
+                    } ?: error("Cannot read downloaded model")
+                    digest.digest().joinToString("") { "%02x".format(it) }
+                }
+                require(hash == MODEL_SHA256) { "Downloaded model failed SHA-256 verification" }
+                prefs.edit().putLong("installed_download_id", id).putString("uri", uri.toString()).remove("pending_download_id").commit()
+                require(usable(uri)) { "Downloaded model is incomplete or inaccessible" }
+                _state.value = GemmaStatus(modelInstalled = true, filePresent = true, checksum = hash)
+            } catch (_: CancellationException) { _state.update { it.copy(busy = false, copying = false) } }
+            catch (e: Exception) {
+                prefs.edit().remove("pending_download_id").apply()
+                _state.update { it.copy(busy = false, copying = false, error = e.message ?: "Model download failed") }
+            }
+        }
+    }
     fun install(uri: Uri) {
         if (_state.value.busy) return
         try {
@@ -41,14 +124,14 @@ class GemmaAdvisor(private val app: RawFlowApp) {
             app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             require(usable(uri)) { "Shared Gemma is missing, inaccessible or incomplete" }
             savedUri()?.takeIf { it != uri }?.let { runCatching { app.contentResolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
-            prefs.edit().putString("uri", uri.toString()).apply()
+            prefs.edit().remove("installed_download_id").putString("uri", uri.toString()).apply()
             _state.value = GemmaStatus(modelInstalled = true, filePresent = true)
         } catch (e: Exception) { _state.update { it.copy(error = e.message ?: "Could not access shared Gemma") } }
     }
     fun remove() {
         if (_state.value.busy) return
         savedUri()?.let { runCatching { app.contentResolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
-        prefs.edit().remove("uri").apply()
+        prefs.edit().remove("uri").remove("installed_download_id").apply()
         _state.value = GemmaStatus()
     }
     fun suggest(photo: Photo) {
