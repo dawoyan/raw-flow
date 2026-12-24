@@ -46,7 +46,7 @@
     <string name="vivid">Վառ</string>
     <string name="portrait">Դիմանկար</string>
     <string name="mono">Սև ու սպիտակ</string>
-    <string name="privacy_info">JPEG և HEIF արտահանումները պահպանում են տեսախցիկի որոշ տվյալներ։ GPS-ը լռելյայն հեռացվում է։ Բնօրինակները չեն փոխվում։ RAW/ARW չի աջակցվում։</string>
+    <string name="privacy_info">Արտահանելիս պահպանվում են լուսանկարի բոլոր տվյալները՝ ամսաթիվը, տեսախցիկը, օբյեկտիվը։ RAW/ARW չի աջակցվում։</string>
     <string name="enable_notifications">Միացնել մշակման ծանուցումները</string>
     <string name="save">Պահպանել</string>
     <string name="retry_later">Մաքրում է կատարվում։ Կրկնեք մի փոքր ուշ։</string>
@@ -167,7 +167,7 @@
     <string name="editor_analyzing">Փնտրում ենք դեմքերը, աչքերը և ֆոնը…</string>
     <string name="show_areas">ԱԲ գոտիներ</string>
     <string name="reset_all">Բնօրինակ</string>
-    <string name="no_face_hint">Այս լուսանկարում դեմք չի գտնվել։ Օգտագործեք «Լույս», «Գույն» և «Մանրամասներ» բաժինները։</string>
+    <string name="no_face_hint">Դեմք չի գտնվել։ Եթե այն կա, նշեք ձեռքով։</string>
     <string name="whole_picture_hint">Մարդ չի գտնվել, ուստի այս սահիկները փոխում են ամբողջ լուսանկարը։</string>
     <string name="discard_question">Փակե՞լ առանց փոփոխությունները պահպանելու։</string>
     <string name="discard">Չպահպանել</string>
@@ -190,4 +190,16 @@
     <string name="found_animals">կենդանիներ՝ %1$d</string>
     <string name="found_animal_face">կենդանու դեմքը գտնված է</string>
     <string name="no_animal_hint">Այս լուսանկարում կենդանի չի գտնվել։ Օգտագործեք «Լույս», «Գույն» և «Մանրամասներ» բաժինները։</string>
+    <string name="replace_question">Փոխարինե՞լ բնօրինակը։</string>
+    <string name="replace_info">«Պահպանել պատճենը» կթողնի բնօրինակը և անվանը կավելացնի _RF, օրինակ՝ %1$s։ Երկու դեպքում էլ ամսաթիվն ու լուսանկարի բոլոր տվյալները կպահպանվեն։</string>
+    <string name="replace_jpeg_only">Այս բնօրինակը JPEG չէ, ուստի այն հնարավոր չէ փոխարինել։ Պատճենը կպահպանվի որպես %1$s՝ սկզբնական ամսաթվով և բոլոր տվյալներով։</string>
+    <string name="save_copy">Պահպանել պատճենը</string>
+    <string name="replace_original">Փոխարինել բնօրինակը</string>
+    <string name="copy_instead">Բնօրինակը չի փոխվել։ Պահպանվում է պատճեն։</string>
+    <string name="original_not_found">RawFlow-ը պատկերասրահում չի գտնում բնօրինակը կամ դրան հասանելիություն չունի։ Պահպանվում է պատճեն։</string>
+    <string name="replace_failed">Չհաջողվեց փոխարինել բնօրինակը։ Կրկնեք կամ պահպանեք պատճեն։</string>
+    <string name="mark_face">Նշել դեմքը ձեռքով</string>
+    <string name="mark_another">Նշել ևս մեկ դեմք</string>
+    <string name="mark_cancel">Դադարեցնել նշումը</string>
+    <string name="mark_face_hint">Նշեք դեմքը՝ մատը տանելով մազերից մինչև կզակը։</string>
 </resources>

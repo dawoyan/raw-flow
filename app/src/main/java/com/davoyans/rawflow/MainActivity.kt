@@ -81,6 +81,57 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    private class EditRequest(val photo: Photo, val style: String, val edits: String, val replace: Boolean)
+    private var editRequest: EditRequest? = null
+    private var replaceTarget: Uri? = null
+    private val photoAccess = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { editRequest?.let(::finishEdit) }
+    private val replaceAccess = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val request = editRequest; val target = replaceTarget
+        editRequest = null; replaceTarget = null
+        if (request != null) {
+            if (result.resultCode == RESULT_OK && target != null) queueEdit(request, target.toString())
+            else { Toast.makeText(this, R.string.copy_instead, Toast.LENGTH_LONG).show(); queueEdit(request, "") }
+        }
+    }
+
+    /** Reading the original gives the real file name, folder, time and location. Copies work without it, replacing does not. */
+    private fun saveEdit(request: EditRequest) {
+        editRequest = request
+        val asked = getPreferences(MODE_PRIVATE).getBoolean("askedPhotoAccess", false)
+        if (app.originals.allowed || (asked && !request.replace)) finishEdit(request) else {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("askedPhotoAccess", true).apply()
+            photoAccess.launch(Originals.permissions)
+        }
+    }
+
+    private fun finishEdit(request: EditRequest) {
+        if (!request.replace) { editRequest = null; queueEdit(request, ""); return }
+        lifecycleScope.launch {
+            val photo = request.photo
+            // A photo that was already replaced once is found through its last result.
+            val target = withContext(Dispatchers.IO) {
+                app.originals.find(photo)?.uri ?: photo.outputUri?.takeIf { photo.replaces.isNotEmpty() && it == photo.replaces }?.let(Uri::parse)
+            }
+            if (target == null) {
+                editRequest = null
+                Toast.makeText(this@MainActivity, R.string.original_not_found, Toast.LENGTH_LONG).show()
+                queueEdit(request, "")
+            } else if (android.os.Environment.isExternalStorageManager()) {
+                editRequest = null; queueEdit(request, target.toString())
+            } else {
+                replaceTarget = target
+                val ask = android.provider.MediaStore.createWriteRequest(contentResolver, listOf(target))
+                replaceAccess.launch(androidx.activity.result.IntentSenderRequest.Builder(ask.intentSender).build())
+            }
+        }
+    }
+
+    private fun queueEdit(request: EditRequest, replaces: String) {
+        lifecycleScope.launch {
+            if (app.db.photos().requeue(request.photo.id, request.style, request.photo.maxEdge, 100, request.edits, replaces) > 0) app.schedule()
+            else Toast.makeText(this@MainActivity, R.string.retry_later, Toast.LENGTH_SHORT).show()
+        }
+    }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -152,12 +203,7 @@ class MainActivity : ComponentActivity() {
                             else Toast.makeText(this@MainActivity, R.string.retry_later, Toast.LENGTH_SHORT).show()
                         }
                     },
-                    onEdit = { photo, style, edits ->
-                        scope.launch {
-                            if (app.db.photos().requeue(photo.id, style, photo.maxEdge, 100, edits) > 0) app.schedule()
-                            else Toast.makeText(this@MainActivity, R.string.retry_later, Toast.LENGTH_SHORT).show()
-                        }
-                    },
+                    onEdit = { photo, style, edits, replace -> saveEdit(EditRequest(photo, style, edits, replace)) },
                     onShare = ::share,
                     onOpen = ::openOutput,
                     onNotifications = ::requestNotifications,
@@ -292,7 +338,7 @@ internal fun LibraryScreen(
     onShare: (Photo) -> Unit, onOpen: (Photo) -> Unit, onNotifications: () -> Unit,
     onResumeImports: () -> Unit, onRemove: (Photo) -> Unit, onGemmaInstall: () -> Unit, onGemmaRemove: () -> Unit,
     onGemmaCancel: () -> Unit, onGemmaSuggest: (Photo) -> Unit, onGemmaDownload: () -> Unit, onGemmaFolder: () -> Unit, onGemmaDirect: () -> Unit,
-    onEdit: (Photo, String, String) -> Unit = { _, _, _ -> }
+    onEdit: (Photo, String, String, Boolean) -> Unit = { _, _, _, _ -> }
 ) {
     var filter by rememberSaveable { mutableStateOf("All") }
     var query by rememberSaveable { mutableStateOf("") }
@@ -330,7 +376,7 @@ internal fun LibraryScreen(
     val selectedPhoto = photos.firstOrNull { it.id == selected }
     if (selectedPhoto != null && editing && !selectedPhoto.active) {
         EditorScreen(selectedPhoto, onClose = { editing = false },
-            onSave = { style, edits -> editing = false; onEdit(selectedPhoto, style, edits) })
+            onSave = { style, edits, replace -> editing = false; onEdit(selectedPhoto, style, edits, replace) })
         return
     }
     if (selectedPhoto != null) {

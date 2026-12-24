@@ -30,6 +30,7 @@ internal object AnimalFinder {
     private val kinds = mapOf("cat" to AnimalKind.Cat, "himalayan" to AnimalKind.Cat, "kitten" to AnimalKind.Cat,
         "dog" to AnimalKind.Dog, "shikoku" to AnimalKind.Dog, "shetland sheepdog" to AnimalKind.Dog, "puppy" to AnimalKind.Dog,
         "bird" to AnimalKind.Bird, "duck" to AnimalKind.Bird, "penguin" to AnimalKind.Bird, "horse" to AnimalKind.Horse)
+    private val human = setOf("selfie", "smile", "beard", "moustache", "eyelash", "skin", "person", "child", "baby", "crowd", "model", "glasses", "sunglasses", "goggles", "lipstick", "cool", "fun", "jersey", "jacket", "dress")
     private val objects by lazy { ObjectDetection.getClient(ObjectDetectorOptions.Builder().setDetectorMode(ObjectDetectorOptions.SINGLE_IMAGE_MODE).enableMultipleObjects().build()) }
     private val labeler by lazy { ImageLabeling.getClient(ImageLabelerOptions.Builder().setConfidenceThreshold(0.6f).build()) }
 
@@ -40,7 +41,14 @@ internal object AnimalFinder {
     }
 
     /** Is this "human" face really an animal's? ML Kit's face detector sometimes takes a cat or dog for a person. */
-    fun isAnimal(picture: Bitmap, face: Rect): Boolean = kindOf(picture, padded(face, .15f, picture)) != null
+    fun isAnimal(picture: Bitmap, face: Rect): Boolean {
+        val area = padded(face, .15f, picture)
+        if (area.width() < 32 || area.height() < 32) return false
+        val seen = labels(picture, area)
+        // Only a clear animal counts. A dark face or a pet held next to it must not cost a person their portrait.
+        val kind = kindOf(seen)
+        return kind != null && kind != AnimalKind.Other && seen.none { it.text.lowercase(Locale.US) in human }
+    }
 
     /** Animals in an upright picture, largest first. [people] = people's faces as picture fractions, never taken for an animal's. */
     fun find(picture: Bitmap, people: List<RectF>): List<AnimalShape> {
@@ -85,8 +93,11 @@ internal object AnimalFinder {
 
     private fun kindOf(picture: Bitmap, area: Rect): AnimalKind? {
         if (area.width() < 32 || area.height() < 32) return null
+        return kindOf(labels(picture, area))
+    }
+    private fun labels(picture: Bitmap, area: Rect): List<ImageLabel> {
         val crop = Bitmap.createBitmap(picture, area.left, area.top, area.width(), area.height())
-        try { return kindOf(Tasks.await(labeler.process(InputImage.fromBitmap(crop, 0)), WAIT_SECONDS, TimeUnit.SECONDS)) }
+        try { return Tasks.await(labeler.process(InputImage.fromBitmap(crop, 0)), WAIT_SECONDS, TimeUnit.SECONDS) }
         finally { if (crop !== picture) crop.recycle() }
     }
     private fun padded(r: Rect, by: Float, b: Bitmap): Rect {

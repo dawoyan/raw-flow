@@ -35,7 +35,9 @@ data class Photo(
     /** Slider positions set by hand; "" lets the style decide, NO_EDITS means all zero. */
     @ColumnInfo(defaultValue = "''") val edits: String = "",
     /** AppliedEdits of the current output. */
-    @ColumnInfo(defaultValue = "''") val applied: String = ""
+    @ColumnInfo(defaultValue = "''") val applied: String = "",
+    /** Gallery file to replace with the result, or "" to save a copy. */
+    @ColumnInfo(defaultValue = "''") val replaces: String = ""
 ) {
     val displayName: String get() = name.ifBlank { "Photo $id" }
     val active: Boolean get() = state == "Waiting" || state == "Optimizing"
@@ -66,8 +68,8 @@ interface PhotoDao {
     suspend fun cancelAll(): Int
     @Query("UPDATE Photo SET outputUri = NULL WHERE id = :id AND revision = :revision AND state = 'Cancelled'")
     suspend fun clearCancelledOutput(id: Long, revision: Int): Int
-    @Query("UPDATE Photo SET state = 'Waiting', revision = revision + 1, progress = 0, error = NULL, outputUri = NULL, analysis = '', applied = '', edits = :edits, style = :style, maxEdge = :maxEdge, strength = :strength WHERE id = :id AND state IN ('Failed', 'Cancelled', 'Ready') AND (state != 'Cancelled' OR outputUri IS NULL)")
-    suspend fun requeue(id: Long, style: String, maxEdge: Int, strength: Int = 100, edits: String = ""): Int
+    @Query("UPDATE Photo SET state = 'Waiting', revision = revision + 1, progress = 0, error = NULL, outputUri = NULL, analysis = '', applied = '', edits = :edits, replaces = :replaces, style = :style, maxEdge = :maxEdge, strength = :strength WHERE id = :id AND state IN ('Failed', 'Cancelled', 'Ready') AND (state != 'Cancelled' OR outputUri IS NULL)")
+    suspend fun requeue(id: Long, style: String, maxEdge: Int, strength: Int = 100, edits: String = "", replaces: String = ""): Int
     @Query("UPDATE Photo SET state = 'Removing' WHERE id = :id AND state IN ('Ready', 'Failed', 'Cancelled') AND (state != 'Cancelled' OR outputUri IS NULL)")
     suspend fun beginRemove(id: Long): Int
     @Query("DELETE FROM Photo WHERE id = :id AND state = 'Removing'")
@@ -76,6 +78,7 @@ interface PhotoDao {
     suspend fun pendingRemovals(): List<Photo>
     @Query("UPDATE Photo SET state = 'Failed', error = :error WHERE id = :id AND state = 'Removing'")
     suspend fun removalFailed(id: Long, error: String): Int
+    @Query("UPDATE Photo SET name = :name WHERE id = :id") suspend fun rename(id: Long, name: String)
     @Query("SELECT * FROM Photo WHERE state = 'Cancelled' AND outputUri IS NOT NULL")
     suspend fun cancelledWithOutput(): List<Photo>
 }
@@ -126,7 +129,7 @@ interface StackDao {
     suspend fun remove(id: Long): Int
 }
 
-@Database(entities = [Photo::class, StackJob::class], version = 5, exportSchema = false)
+@Database(entities = [Photo::class, StackJob::class], version = 6, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun photos(): PhotoDao
     abstract fun stacks(): StackDao
@@ -166,15 +169,22 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
     }
 }
 
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Photo ADD COLUMN replaces TEXT NOT NULL DEFAULT ''")
+    }
+}
+
 class RawFlowApp : Application() {
     val db by lazy {
         Room.databaseBuilder(this, AppDatabase::class.java, "rawflow.db")
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()
     }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val settings by lazy { FlowSettings(this) }
     val importer by lazy { PhotoImporter(this) }
     val thumbnails by lazy { ThumbnailCache(this) }
+    val originals by lazy { Originals(this) }
     val learning by lazy { LocalLearning(this) }
     val heavyWork = kotlinx.coroutines.sync.Mutex()
     val gemma by lazy { GemmaAdvisor(this) }
@@ -198,7 +208,7 @@ class RawFlowApp : Application() {
     }
 }
 
-data class Preferences(val style: String = "Auto", val maxEdge: Int = 4096, val paused: Boolean = false, val keepGps: Boolean = false, val strength: Int = 100)
+data class Preferences(val style: String = "Auto", val maxEdge: Int = 4096, val paused: Boolean = false, val keepGps: Boolean = true, val strength: Int = 100)
 
 class FlowSettings(context: Context) {
     private val prefs = context.getSharedPreferences("rawflow_settings", Context.MODE_PRIVATE)
@@ -207,12 +217,14 @@ class FlowSettings(context: Context) {
         if (!prefs.getBoolean("autoStyle", false)) prefs.edit().putBoolean("autoStyle", true).apply {
             if (prefs.getString("style", "Natural") == "Natural") putString("style", "Auto")
         }.commit()
+        // Exports now keep all metadata. The location used to be dropped by default, so switch it on once.
+        if (!prefs.getBoolean("allMetadata", false)) prefs.edit().putBoolean("allMetadata", true).putBoolean("keepGps", true).commit()
     }
     private val _values = MutableStateFlow(Preferences(
         prefs.getString("style", "Auto") ?: "Auto",
         prefs.getInt("maxEdge", 4096),
         prefs.getBoolean("paused", false),
-        prefs.getBoolean("keepGps", false),
+        prefs.getBoolean("keepGps", true),
         prefs.getInt("strength", 100).coerceIn(0, 100)
     ))
     val values = _values.asStateFlow()

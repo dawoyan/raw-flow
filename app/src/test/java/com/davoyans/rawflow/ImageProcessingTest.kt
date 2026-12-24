@@ -80,15 +80,6 @@ class ImageProcessingTest {
         assertNull(parseRecommendedStyle(""))
     }
 
-    @Test fun exportNamesStableAndRevisionsDistinct() {
-        val photo = Photo(id = 7, sha256 = "a".repeat(64), path = "unused", importedAt = 1700000000000, capturedAt = 1600000000000)
-        val output = filename(photo)
-        assertTrue(output.endsWith("_aaaaaaaaaa_7.jpg"))
-        assertEquals(output, filename(photo.copy(importedAt = 0)))
-        assertNotEquals(output, filename(photo.copy(revision = 1)))
-        assertTrue(filename(photo.copy(revision = 1)).endsWith("_r2.jpg"))
-    }
-
     @Test fun detectsAllowlistedEncodedFormats() {
         val file = File.createTempFile("signature", ".test")
         try {

@@ -47,3 +47,9 @@ Instrumented tests:
 - [ ] Real cats, dogs and birds: the animal is recognized, "AI areas" covers it in orange, and the eyes are roughly right.
 - [ ] A person holding a pet: the person keeps smooth skin, the pet gets clear fur, and neither is taken for the other.
 - [ ] A black animal stays black; a photo without animals shows the hint on the Animal tab.
+
+## 0.5.0 additions still to check on a phone
+
+- [ ] A dark face in front of a window is found; if not, "Mark the face yourself" works.
+- [ ] Replace original: the system asks once, the gallery keeps date, place and position; declining saves a copy.
+- [ ] The copy appears next to the original with `_RF` in its name.
