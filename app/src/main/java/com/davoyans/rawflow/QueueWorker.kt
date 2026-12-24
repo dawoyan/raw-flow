@@ -20,9 +20,6 @@ import androidx.work.WorkerParameters
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.withLock
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 private class DeferredPhoto : Exception()
 private class CancelledPhoto : Exception()
@@ -58,6 +55,7 @@ class QueueWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             if (dao.markActive(photo.id, photo.revision, 0) == 0) continue
             val temp = File(app.cacheDir, "output-${photo.id}-${photo.revision}.jpg")
             var uri: Uri? = photo.outputUri?.let(Uri::parse)
+            val full = File(app.cacheDir, "original-${photo.id}")
             suspend fun checkpoint(percent: Int) {
                 currentCoroutineContext().ensureActive()
                 val current = dao.byId(photo.id)
@@ -70,14 +68,37 @@ class QueueWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                 }
             }
             try {
-                val processed = app.heavyWork.withLock { ImageProcessor().process(photo, temp, app.settings.values.value.keepGps, app.learning, ::checkpoint) }
+                val original = app.originals.find(photo)
+                // The gallery file has all metadata; Android removes the location from the copy an app receives.
+                var metadata: File? = null
+                if (original != null && app.originals.copyTo(original, full)) {
+                    metadata = full
+                    // From now on the private copy is complete as well, also when the gallery file is replaced later.
+                    val private = File(photo.path)
+                    if (full.length() == private.length() && full.renameTo(private)) metadata = private
+                    if (original.name.isNotBlank() && original.name != photo.name) dao.rename(photo.id, original.name)
+                }
+                val processed = app.heavyWork.withLock { ImageProcessor().process(photo, temp, app.settings.values.value.keepGps, app.learning, metadata, ::checkpoint) }
                 checkpoint(91)
+                val time = original?.modified?.takeIf { it > 0 }
+                    ?: photo.replaces.takeIf { it.isNotEmpty() }?.let { app.originals.modified(Uri.parse(it)) }?.takeIf { it > 0 } ?: photo.capturedAt.takeIf { it > 0 } ?: photo.importedAt
+                if (photo.replaces.isNotEmpty()) {
+                    val target = Uri.parse(photo.replaces)
+                    replaceOriginal(target, temp, metadata ?: File(photo.path))
+                    keepTime(target, time)
+                    // Never recorded before this point: a cancelled job deletes its recorded output, which must not be the original.
+                    dao.complete(photo.id, photo.revision, target.toString(), processed.analysis, processed.applied)
+                    continue
+                }
+                val name = editedName(original?.name ?: photo.displayName, photo.revision)
+                // Next to the original if it was edited by hand and lives in a photo folder.
+                val folder = original?.folder?.takeIf { photo.edits.isNotEmpty() && (it.startsWith("DCIM/") || it.startsWith("Pictures/")) } ?: relative
                 // Reuse the reserved pending item after an interrupted job.
                 if (uri == null || !exists(uri!!)) {
-                    uri = findOwnedOutput(filename(photo)) ?: resolver.insert(collection, ContentValues().apply {
-                        put(MediaStore.Images.Media.DISPLAY_NAME, filename(photo))
+                    uri = findOwnedOutput(name, folder) ?: resolver.insert(collection, ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, name)
                         put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                        put(MediaStore.Images.Media.RELATIVE_PATH, relative)
+                        put(MediaStore.Images.Media.RELATIVE_PATH, folder)
                         put(MediaStore.Images.Media.IS_PENDING, 1)
                         put(MediaStore.Images.Media.DATE_TAKEN, photo.capturedAt.takeIf { it > 0 } ?: photo.importedAt)
                     }) ?: error("Cannot create output")
@@ -106,6 +127,7 @@ class QueueWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                 check(resolver.update(destination, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null) > 0) {
                     "Cannot publish output"
                 }
+                keepTime(destination, time)
                 if (dao.complete(photo.id, photo.revision, destination.toString(), processed.analysis, processed.applied) == 0) throw CancelledPhoto()
             } catch (e: CancellationException) {
                 // System interruption preserves the reservation and private source for the next run.
@@ -127,7 +149,7 @@ class QueueWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                     dao.clearCancelledOutput(photo.id, photo.revision)
                 }
             } finally {
-                temp.delete()
+                temp.delete(); full.delete()
             }
         }
         Result.success()
@@ -157,17 +179,35 @@ class QueueWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
 
     // Narrow lookup handles the crash window between MediaStore insert and Room reservation.
     // Never overwrite a file created by another app.
-    private fun findOwnedOutput(filename: String): Uri? = runCatching {
+    private fun findOwnedOutput(filename: String, folder: String): Uri? = runCatching {
         val query = android.os.Bundle().apply {
             putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION,
-                "${MediaStore.Images.Media.DISPLAY_NAME}=? AND ${MediaStore.Images.Media.RELATIVE_PATH}=? AND ${MediaStore.Images.Media.OWNER_PACKAGE_NAME}=?")
-            putStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(filename, relative, app.packageName))
+                "${MediaStore.Images.Media.DISPLAY_NAME}=? AND ${MediaStore.Images.Media.RELATIVE_PATH}=? AND ${MediaStore.Images.Media.OWNER_PACKAGE_NAME}=? AND ${MediaStore.Images.Media.IS_PENDING}=1")
+            putStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(filename, folder, app.packageName))
             putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
         }
         resolver.query(collection, arrayOf(MediaStore.Images.Media._ID), query, null)?.use {
             if (it.moveToFirst()) ContentUris.withAppendedId(collection, it.getLong(0)) else null
         }
     }.getOrNull()
+
+    /** Puts the edited photo in the original's place; if that fails half way, the original's bytes go back. */
+    private fun replaceOriginal(target: Uri, edited: File, backup: File) {
+        fun put(file: File) = (resolver.openOutputStream(target, "rwt") ?: error(app.getString(R.string.replace_failed))).use { out -> file.inputStream().use { it.copyTo(out) } }
+        try { put(edited) } catch (e: Exception) {
+            if (e !is SecurityException) runCatching { put(backup) }
+            throw IllegalStateException(app.getString(R.string.replace_failed), e)
+        }
+    }
+
+    /** The edited file keeps the time of the original, so galleries show it at the same place and not as new. */
+    private fun keepTime(uri: Uri, time: Long) {
+        runCatching {
+            val path = resolver.query(uri, arrayOf(MediaStore.Images.Media.DATA), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: return
+            if (File(path).setLastModified(time)) android.media.MediaScannerConnection.scanFile(app, arrayOf(path), arrayOf("image/jpeg"), null)
+            else android.util.Log.w("RawFlow", "File time could not be kept")
+        }
+    }
 
     private fun deleteOutput(value: String?) {
         if (value != null) runCatching { resolver.delete(Uri.parse(value), null, null) }
@@ -177,13 +217,6 @@ class QueueWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         private const val CHANNEL = "rawflow_processing"
         private const val NOTIFICATION_ID = 9231
     }
-}
-
-fun filename(photo: Photo): String {
-    val moment = Date(photo.capturedAt.takeIf { it > 0 } ?: photo.importedAt)
-    val date = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(moment)
-    val suffix = if (photo.revision > 0) "_r${photo.revision + 1}" else ""
-    return "${date}_${photo.sha256.take(10)}_${photo.id}$suffix.jpg"
 }
 
 /** Notification commands update the durable queue before the worker observes them. */

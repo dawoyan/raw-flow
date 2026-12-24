@@ -96,6 +96,36 @@ private fun grown(points: FloatArray, sx: Float, sy: Float): FloatArray {
 }
 
 /**
+ * A copy for the face detector only: every area is brought to a middle brightness and its own contrast is raised, so that a
+ * dark, hazy face in front of a bright window looks like a normally lit one.
+ */
+internal fun evenLight(pixels: IntArray, w: Int, h: Int): IntArray {
+    val luma = FloatArray(pixels.size) { val p = pixels[it]; (0.2126f * (p ushr 16 and 255) + 0.7152f * (p ushr 8 and 255) + 0.0722f * (p and 255)) / 255f }
+    val radius = max(4, max(w, h) / 40)
+    val base = guidedFilter(luma, luma, w, h, radius, 0.02f)
+    val spread = softBlur(FloatArray(luma.size) { abs(luma[it] - base[it]) }, w, h, radius)
+    return IntArray(pixels.size) { i ->
+        val p = pixels[i]
+        val gain = (0.05f / (spread[i] + 0.012f)).coerceIn(1f, 2.2f)
+        val target = (0.52f + (base[i] - 0.52f) * 0.35f + (luma[i] - base[i]) * gain * (if (base[i] < 0.45f) 1.5f else 1f)).coerceIn(0.02f, 0.98f)
+        val k = target / max(0.02f, luma[i])
+        fun c(shift: Int): Int { val v = (p ushr shift and 255) / 255f; return ((target + (v - luma[i]) * min(k, 2.5f)) * 255).roundToInt().coerceIn(0, 255) }
+        (0xff shl 24) or (c(16) shl 16) or (c(8) shl 8) or c(0)
+    }
+}
+
+/** A typical face inside a marked box, for when even a close look finds none. */
+internal fun typicalFace(mark: FloatArray): FaceShape {
+    val w = mark[2] - mark[0]; val h = mark[3] - mark[1]
+    fun ellipse(x: Float, y: Float, rx: Float, ry: Float) = FloatArray(48) {
+        val angle = (it / 2) * 2 * Math.PI / 24
+        if (it % 2 == 0) mark[0] + w * (x + rx * cos(angle).toFloat()) else mark[1] + h * (y + ry * sin(angle).toFloat())
+    }
+    return FaceShape(ellipse(.5f, .5f, .47f, .5f), listOf(ellipse(.3f, .42f, .1f, .035f), ellipse(.7f, .42f, .1f, .035f)),
+        ellipse(.5f, .76f, .19f, .07f), emptyList(), listOf(ellipse(.3f, .33f, .14f, .025f), ellipse(.7f, .33f, .14f, .025f)))
+}
+
+/**
  * Everything the sliders need to know about one photo: where the faces, skin, eyes, lips and background are,
  * plus the smooth layers for skin, clarity and background blur. Independent of the slider positions.
  */

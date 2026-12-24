@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -29,6 +30,7 @@ class EditorTest {
     private lateinit var file: File
     private var saved: Pair<String, String>? = null
     private var closed = false
+    private var replaced: Boolean? = null
 
     @Before fun makePhoto() {
         file = File.createTempFile("editor", ".jpg", context.cacheDir)
@@ -41,7 +43,7 @@ class EditorTest {
     private fun open(width: Dp, height: Dp) {
         val photo = Photo(id = 5, sha256 = "editor", path = file.path, importedAt = 1, state = "Ready", style = "Auto")
         compose.setContent { MaterialTheme { Box(Modifier.requiredSize(width, height)) {
-            EditorScreen(photo, onClose = { closed = true }, onSave = { style, edits -> saved = style to edits })
+            EditorScreen(photo, onClose = { closed = true }, onSave = { style, edits, replace -> saved = style to edits; replaced = replace })
         } } }
         compose.waitUntil(30_000) { compose.onAllNodesWithTag("editor-picture").fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()
@@ -70,6 +72,7 @@ class EditorTest {
         compose.onNodeWithTag("tool-Exposure").performSemanticsAction(SemanticsActions.SetProgress) { it(40f) }
         compose.onNodeWithTag("value-Exposure").assertTextEquals("+40")
         compose.onNodeWithText("Save photo").performClick()
+        compose.onNodeWithText("Save a copy").performClick()
         assertEquals(40, Edits.decode(requireNotNull(saved).second)[Tool.Exposure])
         compose.onNodeWithText("Undo").performClick()
         compose.onNodeWithText("Undo").assertIsNotEnabled()
@@ -83,7 +86,29 @@ class EditorTest {
         compose.onNodeWithText("Original").performScrollTo().performClick()
         compose.onNodeWithTag("value-Saturation").assertTextEquals("0")
         compose.onNodeWithText("Save photo").performClick()
+        compose.onNodeWithText("Save a copy").performClick()
         assertEquals(NO_EDITS, requireNotNull(saved).second)
+    }
+
+    @Test fun savingAsksBeforeReplacingTheOriginal() {
+        open(360.dp, 640.dp)
+        compose.onNodeWithText("Save photo").performClick()
+        assertNull(saved)
+        compose.onNodeWithText("Replace original").performClick()
+        assertEquals(true, replaced)
+    }
+
+    @Test fun aFaceCanBeMarkedByHand() {
+        open(360.dp, 640.dp)
+        compose.onNodeWithText("Face").performClick()
+        compose.onNodeWithText("Mark the face yourself").performClick()
+        compose.onNodeWithTag("editor-picture").performTouchInput { swipe(Offset(centerX - 60, centerY - 70), Offset(centerX + 60, centerY + 70), 300) }
+        compose.waitUntil(30_000) { compose.onAllNodesWithTag("tool-SkinSmooth").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Save photo").performClick()
+        compose.onNodeWithText("Save a copy").performClick()
+        assertEquals(1, faceMarks(requireNotNull(saved).second).size)
+        assertTrue(Edits.decode(requireNotNull(saved).second)[Tool.SkinSmooth] > 0)
+        assertEquals(false, replaced)
     }
 
     @Test fun faceTabExplainsWhenThereIsNoFace() {

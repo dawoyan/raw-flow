@@ -151,6 +151,15 @@ class PhotoImporter(private val app: RawFlowApp) {
         app.thumbnails.evict(photo.sha256)
     }
 
+    /** Last resort for photos without any date, such as downloads: when the file was last changed. */
+    private fun fileTime(uri: Uri): Long {
+        for ((column, unit) in listOf(android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED to 1L, MediaStore.Images.Media.DATE_MODIFIED to 1000L)) {
+            val time = runCatching { resolver.query(uri, arrayOf(column), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) * unit else 0L } ?: 0L }.getOrDefault(0L)
+            if (time > 0) return time
+        }
+        return 0
+    }
+
     private suspend fun importOne(uri: Uri, prefs: Preferences): String {
         val current = currentCoroutineContext()
         val type = resolver.getType(uri).orEmpty().lowercase(Locale.ROOT)
@@ -179,7 +188,7 @@ class PhotoImporter(private val app: RawFlowApp) {
                     if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else 0L
                 } ?: 0L
             }.getOrDefault(0L)
-            val captureTime = listOf(exifTime, mediaTime).firstOrNull { it > 0 } ?: 0L
+            val captureTime = listOf(exifTime, mediaTime, timeFromName(name), fileTime(uri)).firstOrNull { it > 0 } ?: 0L
             val ext = if (mime == "image/jpeg") "jpg" else "heic"
             val dest = File(importDir, "$hash.$ext")
             if (!temp.renameTo(dest)) error("Cannot save imported photo")

@@ -25,19 +25,21 @@ private const val DETECT_SECONDS = 20L
 
 /**
  * Finds the people and animals in a photo with bundled on-device models: every face, the outline of its eyes and lips,
- * which pixels belong to a person, and where the animals and their faces are. Blocking; call from a background thread.
+ * which pixels belong to a person, and where the animals and their faces are. [marks] are faces the user pointed out, as
+ * left, top, right, bottom fractions. Blocking; call from a background thread.
  */
-fun analyzePhoto(photo: Bitmap): PhotoLayers {
+fun analyzePhoto(photo: Bitmap, marks: List<FloatArray> = emptyList()): PhotoLayers {
     val (w, h) = targetDimensions(photo.width, photo.height, MAP_EDGE)
     val small = Bitmap.createScaledBitmap(photo, w, h, true)
     try {
         val pixels = IntArray(w * h)
         small.getPixels(pixels, 0, w, 0, 0, w, h)
-        val boxes = mutableListOf<Rect>()
-        val faces = try { findFaces(small, boxes) } catch (e: Exception) { failed("Face detection", e); emptyList() }
+        val found = try { findFaces(photo, marks) } catch (e: Exception) { failed("Face detection", e); marks.map { it to typicalFace(it) } }
+        val faces = found.map { it.second }
+        val people = found.map { (m, _) -> RectF(m[0], m[1], m[2], m[3]) }
+        val boxes = people.map { Rect((it.left * w).toInt(), (it.top * h).toInt(), (it.right * w).toInt(), (it.bottom * h).toInt()) }
         // Without a face the whole picture is the scene. The person model is unreliable on landscapes and animals.
         val person = if (faces.isEmpty()) null else try { findPeople(small, boxes) } catch (e: Exception) { failed("Person outline", e); null }
-        val people = boxes.map { RectF(it.left / w.toFloat(), it.top / h.toFloat(), it.right / w.toFloat(), it.bottom / h.toFloat()) }
         val animals = try { AnimalFinder.find(photo, people) } catch (e: Exception) { failed("Animal detection", e); emptyList() }
         return PhotoLayers(pixels, w, h, faces, person, animals)
     } finally { if (small !== photo) small.recycle() }
@@ -48,7 +50,13 @@ private fun failed(what: String, e: Exception) {
     android.util.Log.w("RawFlowScene", "$what failed", e)
 }
 
-private fun findFaces(image: Bitmap, boxes: MutableList<Rect>): List<FaceShape> {
+private fun evenCopy(image: Bitmap): Bitmap {
+    val px = IntArray(image.width * image.height); image.getPixels(px, 0, image.width, 0, 0, image.width, image.height)
+    return Bitmap.createBitmap(evenLight(px, image.width, image.height), image.width, image.height, Bitmap.Config.ARGB_8888)
+}
+
+/** Every face as its box in picture fractions and its shape. */
+private fun findFaces(photo: Bitmap, marks: List<FloatArray>): List<Pair<FloatArray, FaceShape>> {
     val finder = FaceDetection.getClient(FaceDetectorOptions.Builder()
         .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
         .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL).setMinFaceSize(0.04f).build())
@@ -56,32 +64,78 @@ private fun findFaces(image: Bitmap, boxes: MutableList<Rect>): List<FaceShape> 
     val outliner = FaceDetection.getClient(FaceDetectorOptions.Builder()
         .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
         .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL).setMinFaceSize(0.3f).build())
+    val (w, h) = targetDimensions(photo.width, photo.height, 1280)
+    val image = Bitmap.createScaledBitmap(photo, w, h, true)
+    val even = lazy { evenCopy(image) }
+    fun detect(b: Bitmap) = Tasks.await(finder.process(InputImage.fromBitmap(b, 0)), DETECT_SECONDS, TimeUnit.SECONDS)
+    /** Closer look at one part, enlarged; both as it is and with evened light. */
+    fun closer(area: Rect, edge: Int): Pair<Rect, FaceShape>? {
+        if (area.width() < 24 || area.height() < 24) return null
+        val scale = (edge / max(area.width(), area.height()).toFloat()).coerceIn(1f, 6f)
+        for (from in listOf({ image }, { even.value })) {
+            val whole = from()
+            val cut = Bitmap.createBitmap(whole, area.left, area.top, area.width(), area.height())
+            val big = Bitmap.createScaledBitmap(cut, (area.width() * scale).roundToInt(), (area.height() * scale).roundToInt(), true)
+            try {
+                val face = detect(big).filter { it.boundingBox.width() >= 40 && it.getLandmark(FaceLandmark.LEFT_EYE) != null && it.getLandmark(FaceLandmark.RIGHT_EYE) != null }
+                    .maxByOrNull { it.boundingBox.width() } ?: continue
+                val b = face.boundingBox
+                val box = Rect((area.left + b.left / scale).toInt(), (area.top + b.top / scale).toInt(), (area.left + b.right / scale).toInt(), (area.top + b.bottom / scale).toInt())
+                val shape = shapeFromLandmarks(face, w, h) { PointF(area.left + it.x / scale, area.top + it.y / scale) }
+                return box to shape
+            } finally { if (big !== cut && big !== whole) big.recycle(); if (cut !== whole) cut.recycle() }
+        }
+        return null
+    }
+    fun outline(box: Rect): FaceShape? {
+        val margin = (max(box.width(), box.height()) * 0.35f).roundToInt()
+        val crop = Rect(max(0, box.left - margin), max(0, box.top - margin), min(w, box.right + margin), min(h, box.bottom + margin))
+        if (crop.width() < 8 || crop.height() < 8) return null
+        val scale = (480f / max(crop.width(), crop.height())).coerceIn(1f, 6f)
+        for (from in listOf({ image }, { even.value })) {
+            val whole = from()
+            val cut = Bitmap.createBitmap(whole, crop.left, crop.top, crop.width(), crop.height())
+            val zoomed = Bitmap.createScaledBitmap(cut, (crop.width() * scale).roundToInt(), (crop.height() * scale).roundToInt(), true)
+            try {
+                Tasks.await(outliner.process(InputImage.fromBitmap(zoomed, 0)), DETECT_SECONDS, TimeUnit.SECONDS).maxByOrNull { it.boundingBox.width() }
+                    ?.let { shapeFromContours(it) { p -> PointF((crop.left + p.x / scale) / w, (crop.top + p.y / scale) / h) } }?.let { return it }
+            } finally { if (zoomed !== cut && zoomed !== whole) zoomed.recycle(); if (cut !== whole) cut.recycle() }
+        }
+        return null
+    }
     try {
-        val found = Tasks.await(finder.process(InputImage.fromBitmap(image, 0)), DETECT_SECONDS, TimeUnit.SECONDS)
-            .sortedByDescending { it.boundingBox.width() }.take(MAX_FACES)
-            // A cat or dog is sometimes taken for a person; it must not get smooth skin.
-            .filterNot { face -> try { AnimalFinder.isAnimal(image, face.boundingBox) } catch (e: Exception) { failed("Animal check", e); false } }
-        return found.map { face ->
-            val box = face.boundingBox
-            boxes += Rect(box)
-            val margin = (max(box.width(), box.height()) * 0.35f).roundToInt()
-            val crop = Rect(max(0, box.left - margin), max(0, box.top - margin), min(image.width, box.right + margin), min(image.height, box.bottom + margin))
-            val detailed = if (crop.width() < 8 || crop.height() < 8) null else {
-                val scale = (480f / max(crop.width(), crop.height())).coerceIn(1f, 6f)
-                val cut = Bitmap.createBitmap(image, crop.left, crop.top, crop.width(), crop.height())
-                val zoomed = Bitmap.createScaledBitmap(cut, (crop.width() * scale).roundToInt(), (crop.height() * scale).roundToInt(), true)
-                try {
-                    val outline = Tasks.await(outliner.process(InputImage.fromBitmap(zoomed, 0)), DETECT_SECONDS, TimeUnit.SECONDS)
-                        .maxByOrNull { it.boundingBox.width() }
-                    outline?.let { shapeFromContours(it) { p -> PointF((crop.left + p.x / scale) / image.width, (crop.top + p.y / scale) / image.height) } }
-                } finally {
-                    if (zoomed !== cut) zoomed.recycle()
-                    if (cut !== image) cut.recycle()
+        var how = "as is"
+        var found = detect(image).map { Rect(it.boundingBox) to shapeFromLandmarks(it, w, h) { p -> p } }
+        if (found.isEmpty()) { how = "evened light"; found = detect(even.value).map { Rect(it.boundingBox) to shapeFromLandmarks(it, w, h) { p -> p } } }
+        if (found.isEmpty()) {
+            // Small or dark faces: look at overlapping parts, enlarged.
+            how = "parts"
+            val side = min(w, h) * 6 / 10
+            val columns = if (w > side) max(2, (w - side) * 2 / side + 1) else 1; val rows = max(2, (h - side) * 2 / side + 1)
+            for (r in 0 until rows) for (c in 0 until columns) {
+                val x = if (columns == 1) 0 else (w - side) * c / (columns - 1); val y = (h - side) * r / (rows - 1)
+                closer(Rect(x, y, min(w, x + side), min(h, y + side)), 960)?.let { f ->
+                    if (found.none { Rect.intersects(it.first, f.first) }) found = found + f
                 }
             }
-            detailed ?: shapeFromLandmarks(face, image.width, image.height)
         }
-    } finally { finder.close(); outliner.close() }
+        // A cat or dog is sometimes taken for a person; it must not get smooth skin.
+        val kept = found.sortedByDescending { it.first.width() }.take(MAX_FACES)
+            .filterNot { (box, _) -> try { AnimalFinder.isAnimal(image, box) } catch (e: Exception) { failed("Animal check", e); false } }
+        android.util.Log.i("RawFlowScene", "Faces: ${found.size} found $how, ${kept.size} human")
+        fun fractions(b: Rect) = floatArrayOf(b.left / w.toFloat(), b.top / h.toFloat(), b.right / w.toFloat(), b.bottom / h.toFloat())
+        val automatic = kept.map { (box, rough) -> fractions(box) to (outline(box) ?: rough) }
+        // The user's own marks always count, whatever the detector thinks.
+        val marked = marks.filter { m -> automatic.none { (a, _) -> (m[0] + m[2]) / 2 in a[0]..a[2] && (m[1] + m[3]) / 2 in a[1]..a[3] } }.map { m ->
+            val px = (m[2] - m[0]) * w; val py = (m[3] - m[1]) * h
+            val area = Rect(max(0f, m[0] * w - px * .6f).toInt(), max(0f, m[1] * h - py * .6f).toInt(), min(w.toFloat(), m[2] * w + px * .6f).toInt(), min(h.toFloat(), m[3] * h + py * .6f).toInt())
+            val seen = try { closer(area, 640) } catch (e: Exception) { failed("Marked face", e); null }
+            if (seen != null && Rect.intersects(seen.first, Rect((m[0] * w).toInt(), (m[1] * h).toInt(), (m[2] * w).toInt(), (m[3] * h).toInt())))
+                fractions(seen.first) to (outline(seen.first) ?: seen.second)
+            else m to typicalFace(m)
+        }
+        return automatic + marked
+    } finally { finder.close(); outliner.close(); if (even.isInitialized()) even.value.recycle(); if (image !== photo) image.recycle() }
 }
 
 private fun List<PointF>.flat() = FloatArray(size * 2) { if (it % 2 == 0) this[it / 2].x else this[it / 2].y }
@@ -108,18 +162,19 @@ private fun shapeFromContours(face: Face, place: (PointF) -> PointF): FaceShape?
 }
 
 /** Profiles and very small faces have no contours: approximate them with ellipses. */
-private fun shapeFromLandmarks(face: Face, w: Int, h: Int): FaceShape {
+private fun shapeFromLandmarks(face: Face, w: Int, h: Int, place: (PointF) -> PointF): FaceShape {
     val box = face.boundingBox
     fun ellipse(cx: Float, cy: Float, rx: Float, ry: Float) = FloatArray(48) {
         val angle = (it / 2) * 2 * Math.PI / 24
         if (it % 2 == 0) (cx + rx * cos(angle).toFloat()) / w else (cy + ry * sin(angle).toFloat()) / h
     }
-    val size = box.width().toFloat()
-    val eyes = listOf(FaceLandmark.LEFT_EYE, FaceLandmark.RIGHT_EYE).mapNotNull { face.getLandmark(it)?.position }
-        .map { ellipse(it.x, it.y, size * 0.1f, size * 0.045f) }
-    val left = face.getLandmark(FaceLandmark.MOUTH_LEFT)?.position; val right = face.getLandmark(FaceLandmark.MOUTH_RIGHT)?.position
+    val corner = place(PointF(box.left.toFloat(), box.top.toFloat())); val far = place(PointF(box.right.toFloat(), box.bottom.toFloat()))
+    val size = far.x - corner.x
+    fun mark(type: Int) = face.getLandmark(type)?.position?.let(place)
+    val eyes = listOfNotNull(mark(FaceLandmark.LEFT_EYE), mark(FaceLandmark.RIGHT_EYE)).map { ellipse(it.x, it.y, size * 0.1f, size * 0.045f) }
+    val left = mark(FaceLandmark.MOUTH_LEFT); val right = mark(FaceLandmark.MOUTH_RIGHT)
     val mouth = if (left != null && right != null) ellipse((left.x + right.x) / 2, (left.y + right.y) / 2, size * 0.22f, size * 0.12f) else FloatArray(0)
-    return FaceShape(ellipse(box.exactCenterX(), box.exactCenterY(), size * 0.43f, box.height() * 0.5f), eyes, mouth, emptyList())
+    return FaceShape(ellipse((corner.x + far.x) / 2, (corner.y + far.y) / 2, size * 0.43f, (far.y - corner.y) * 0.5f), eyes, mouth, emptyList())
 }
 
 private fun findPeople(image: Bitmap, faces: List<Rect>): FloatArray? {

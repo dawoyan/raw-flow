@@ -157,3 +157,11 @@ data class AppliedEdits(val scene: SceneInfo, val style: Style, val edits: Edits
         }
     }
 }
+
+/** Faces the user pointed out, kept behind the slider values as "@left,top,right,bottom" in thousandths of the picture. */
+fun faceMarks(edits: String): List<FloatArray> = edits.split(";").filter { it.startsWith("@") }.mapNotNull { part ->
+    val v = part.drop(1).split(",").mapNotNull { it.toIntOrNull()?.div(1000f) }
+    if (v.size == 4 && v.all { it in 0f..1f } && v[2] > v[0] && v[3] > v[1]) v.toFloatArray() else null
+}
+fun withFaceMarks(edits: String, marks: List<FloatArray>): String =
+    (listOf(edits) + marks.map { m -> "@" + m.joinToString(",") { (it * 1000).roundToInt().toString() } }).joinToString(";")

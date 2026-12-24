@@ -28,7 +28,7 @@ fun boundedBitmap(source: ImageDecoder.Source, maxEdge: Int, mutable: Boolean = 
 data class ProcessedImage(val analysis: String, val applied: String = "")
 
 class ImageProcessor {
-    suspend fun process(photo: Photo, output: File, keepGps: Boolean = false, learning: LocalLearning? = null, checkpoint: suspend (Int) -> Unit): ProcessedImage {
+    suspend fun process(photo: Photo, output: File, keepGps: Boolean = false, learning: LocalLearning? = null, metadata: File? = null, checkpoint: suspend (Int) -> Unit): ProcessedImage {
         checkpoint(5)
         val file = File(photo.path)
         require(file.isFile) { "Original private copy is missing" }
@@ -36,13 +36,20 @@ class ImageProcessor {
         require(file.canonicalPath != output.canonicalPath) { "Output must differ from the original" }
         val manual = photo.edits.takeIf { it.isNotEmpty() }?.let(Edits::decode)
         if (photo.mime == "image/jpeg" && (manual?.isZero ?: (Style.from(photo.style) == Style.Original || photo.strength <= 0))) {
-            return copyZeroEditJpeg(file, output, keepGps, checkpoint)
+            return copyZeroEditJpeg(metadata?.takeIf { detectEncodedType(it) == "image/jpeg" } ?: file, output, keepGps, checkpoint)
         }
-        val budget = (Runtime.getRuntime().maxMemory() / 12).coerceIn(2_000_000L, 24_000_000L)
-        val bitmap = boundedBitmap(ImageDecoder.createSource(file), photo.maxEdge.coerceIn(1024, 6144), true, budget)
+        // Photos edited by hand keep their full size as far as memory allows; automatic exports follow the size setting.
+        val heap = Runtime.getRuntime().maxMemory()
+        val budget = if (manual != null) (heap / 8).coerceIn(4_000_000L, 52_000_000L) else (heap / 12).coerceIn(2_000_000L, 24_000_000L)
+        val bitmap = try { boundedBitmap(ImageDecoder.createSource(file), if (manual != null) 16_384 else photo.maxEdge.coerceIn(1024, 6144), true, budget) }
+            catch (e: OutOfMemoryError) { throw IllegalStateException("Not enough memory for this photo", e) }
         try {
+            // Never swap an original for a smaller picture.
+            if (photo.replaces.isNotEmpty() && photo.width > 0) check(bitmap.width.toLong() * bitmap.height >= photo.width.toLong() * photo.height * 99 / 100) {
+                "This photo is too large to replace at full size. Save a copy instead."
+            }
             checkpoint(12)
-            val layers = analyzePhoto(bitmap)
+            val layers = analyzePhoto(bitmap, faceMarks(photo.edits))
             checkpoint(28)
             val scene = layers.scene
             val style = Style.from(photo.style)
@@ -60,13 +67,7 @@ class ImageProcessor {
                 check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) { "JPEG encoding failed" }
                 it.fd.sync()
             }
-            // Copy only the documented camera fields. Never copy GPS or opaque metadata.
-            val sourceExif = ExifInterface(file.path)
-            val outputExif = ExifInterface(output.path)
-            for (tag in SAFE_EXIF_TAGS) sourceExif.getAttribute(tag)?.let { outputExif.setAttribute(tag, it) }
-            if (keepGps) for (tag in GPS_EXIF_TAGS) sourceExif.getAttribute(tag)?.let { outputExif.setAttribute(tag, it) }
-            outputExif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
-            outputExif.saveAttributes()
+            carryMetadata(metadata ?: file, output, bitmap.width, bitmap.height, keepGps, photo.capturedAt)
             checkpoint(90)
             return ProcessedImage(listOf(scene.mean, scene.low, scene.high, scene.crushed, scene.clipped,
                 bitmap.width, bitmap.height, if (edits.isZero) 0 else 1, effectiveStrength).joinToString(","),
@@ -77,6 +78,38 @@ class ImageProcessor {
         } finally { bitmap.recycle() }
     }
 }
+
+/** Gives an edited JPEG everything the original says about itself, and the capture time even if only the gallery knew it. */
+internal fun carryMetadata(source: File, output: File, width: Int, height: Int, keepGps: Boolean, capturedAt: Long) {
+    val jpeg = detectEncodedType(source) == "image/jpeg"
+    val done = PhotoMetadata.transfer(source, if (jpeg) null else heifExif(source), output, width, height, keepGps)
+    val sourceExif = runCatching { ExifInterface(source.path) }.getOrNull()
+    val outputExif = ExifInterface(output.path)
+    var changed = false
+    if (!done && sourceExif != null) {
+        // The block could not be carried over whole: copy every field that can be read.
+        for (tag in ALL_EXIF_TAGS + if (keepGps) GPS_EXIF_TAGS else emptyList()) sourceExif.getAttribute(tag)?.let { outputExif.setAttribute(tag, it); changed = true }
+        if (changed) outputExif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+    }
+    if (capturedAt > 0 && outputExif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL) == null) {
+        val time = java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.US).format(java.util.Date(capturedAt))
+        outputExif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, time)
+        if (outputExif.getAttribute(ExifInterface.TAG_DATETIME) == null) outputExif.setAttribute(ExifInterface.TAG_DATETIME, time)
+        changed = true
+    }
+    if (changed) outputExif.saveAttributes()
+}
+
+private fun heifExif(file: File): ByteArray? = runCatching {
+    val reader = android.media.MediaMetadataRetriever()
+    try {
+        reader.setDataSource(file.path)
+        val offset = reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_EXIF_OFFSET)?.toLongOrNull() ?: return null
+        val length = reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_EXIF_LENGTH)?.toIntOrNull() ?: return null
+        if (length !in 16..1_000_000) return null
+        java.io.RandomAccessFile(file, "r").use { it.seek(offset); ByteArray(length).also(it::readFully) }
+    } finally { reader.release() }
+}.getOrNull()
 
 /** JPEG no-op: retain compressed image data and the original color profile and orientation. */
 private suspend fun copyZeroEditJpeg(source: File, output: File, keepGps: Boolean, checkpoint: suspend (Int) -> Unit): ProcessedImage {
@@ -141,6 +174,18 @@ internal val SAFE_EXIF_TAGS = listOf(
     ExifInterface.TAG_SUBSEC_TIME, ExifInterface.TAG_SUBSEC_TIME_ORIGINAL, ExifInterface.TAG_SUBSEC_TIME_DIGITIZED,
     ExifInterface.TAG_MAKE, ExifInterface.TAG_MODEL, ExifInterface.TAG_EXPOSURE_TIME, ExifInterface.TAG_F_NUMBER,
     ExifInterface.TAG_ISO_SPEED_RATINGS, ExifInterface.TAG_FOCAL_LENGTH, ExifInterface.TAG_FLASH, ExifInterface.TAG_WHITE_BALANCE
+)
+
+/** Used only when the Exif block cannot be copied as a whole. */
+internal val ALL_EXIF_TAGS = SAFE_EXIF_TAGS + listOf(
+    ExifInterface.TAG_ARTIST, ExifInterface.TAG_COPYRIGHT, ExifInterface.TAG_IMAGE_DESCRIPTION, ExifInterface.TAG_SOFTWARE, ExifInterface.TAG_USER_COMMENT,
+    ExifInterface.TAG_LENS_MAKE, ExifInterface.TAG_LENS_MODEL, ExifInterface.TAG_LENS_SPECIFICATION, ExifInterface.TAG_LENS_SERIAL_NUMBER,
+    ExifInterface.TAG_BODY_SERIAL_NUMBER, ExifInterface.TAG_CAMERA_OWNER_NAME, ExifInterface.TAG_APERTURE_VALUE, ExifInterface.TAG_MAX_APERTURE_VALUE,
+    ExifInterface.TAG_SHUTTER_SPEED_VALUE, ExifInterface.TAG_BRIGHTNESS_VALUE, ExifInterface.TAG_EXPOSURE_BIAS_VALUE, ExifInterface.TAG_EXPOSURE_MODE,
+    ExifInterface.TAG_EXPOSURE_PROGRAM, ExifInterface.TAG_METERING_MODE, ExifInterface.TAG_LIGHT_SOURCE, ExifInterface.TAG_SCENE_CAPTURE_TYPE,
+    ExifInterface.TAG_SENSING_METHOD, ExifInterface.TAG_DIGITAL_ZOOM_RATIO, ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, ExifInterface.TAG_SUBJECT_DISTANCE,
+    ExifInterface.TAG_CONTRAST, ExifInterface.TAG_SATURATION, ExifInterface.TAG_SHARPNESS, ExifInterface.TAG_GAIN_CONTROL,
+    ExifInterface.TAG_X_RESOLUTION, ExifInterface.TAG_Y_RESOLUTION, ExifInterface.TAG_RESOLUTION_UNIT, ExifInterface.TAG_IMAGE_UNIQUE_ID, ExifInterface.TAG_XMP
 )
 
 internal val GPS_EXIF_TAGS = listOf(

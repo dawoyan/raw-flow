@@ -1,6 +1,6 @@
 # RawFlow Mobile
 
-Android 12+ photo import, local enhancement, and export for Sony camera and phone images. Application ID: `com.davoyans.rawflow`. Version 0.4.0 is a development preview pending device verification.
+Android 12+ photo import, local enhancement, and export for Sony camera and phone images. Application ID: `com.davoyans.rawflow`. Version 0.5.0 is a development preview pending device verification.
 
 ## Features
 
@@ -13,7 +13,7 @@ Android 12+ photo import, local enhancement, and export for Sony camera and phon
 - Cats, dogs, birds, horses and other animals are recognized on the phone. Their fur gets clearer instead of smoothed, dark fur opens up while black stays black, and colors and eyes get richer; people next to them keep their own treatment. The animal face is found by the same hand-written search as in Smart Cam; when it finds no face, only the body is improved.
 - Faces, eyes, lips, skin and the person's outline are found on the phone with bundled Google ML Kit models. The face gets light, smooth skin and bright eyes while the background separately gets vibrance, clarity and sharpness. Photos are not uploaded; the ML Kit library itself may send anonymous usage and performance statistics to Google.
 - Output currently defaults to a maximum edge of 4096 pixels, with an additional heap-dependent pixel budget to avoid excessive allocation. Processing never upscales. Actual output dimensions appear in the photo details.
-- Export to Pictures/RawFlow as 95-quality JPEG with a capture-time/hash/ID-based unique filename. Re-encoding retains selected camera and capture-time EXIF fields, normalizes orientation, and does not copy XMP or maker notes. GPS is omitted by default and can be retained in Settings. Capture time is also retained for naming and MediaStore date metadata.
+- Saving an edit asks whether to replace the original or save a copy named like the original with `_RF`. Copies go next to the original when RawFlow may see it, otherwise to Pictures/RawFlow. Both keep the original file time and all metadata: the Exif block including maker notes and location, XMP, IPTC and comments are carried over as they are; only rotation, pixel size and the embedded thumbnail are updated. XMP that points to motion video or HDR data is dropped because that data is not in the edited file. Location can be left out in Settings. HEIF originals are never replaced, because the result is a JPEG.
 - A persistent WorkManager queue, foreground progress notifications when permitted by Android, global pause/resume, per-photo cancel/retry, progress persistence, and MediaStore pending-row recovery. A paused photo restarts from its intact private original.
 - English, Russian and Armenian interface resources; system light/dark mode; original mirrorless-camera adaptive launcher icon, including a monochrome version on Android 13+.
 - Internet access is used only for the optional model download; photo processing and model inference run locally.

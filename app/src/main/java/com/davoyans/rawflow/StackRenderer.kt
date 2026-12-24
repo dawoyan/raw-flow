@@ -211,11 +211,7 @@ class StackRenderer {
                     check(result.compress(Bitmap.CompressFormat.JPEG, 95, out)) { "Could not encode stacked photo" }
                     out.fd.sync()
                 }
-                val sourceExif = ExifInterface(base.path); val outputExif = ExifInterface(destination.path)
-                for (tag in SAFE_EXIF_TAGS) sourceExif.getAttribute(tag)?.let { outputExif.setAttribute(tag, it) }
-                if (keepGps) for (tag in GPS_EXIF_TAGS) sourceExif.getAttribute(tag)?.let { outputExif.setAttribute(tag, it) }
-                outputExif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
-                outputExif.saveAttributes()
+                carryMetadata(File(base.path), destination, reference.width, reference.height, keepGps, base.capturedAt)
                 checkpoint(90)
             } finally { result.recycle() }
         } finally { opened.asReversed().forEach { it.close() } }

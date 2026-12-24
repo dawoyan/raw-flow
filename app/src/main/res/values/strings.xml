@@ -46,7 +46,7 @@
     <string name="vivid">Vivid</string>
     <string name="portrait">Portrait</string>
     <string name="mono">Black and white</string>
-    <string name="privacy_info">JPEG and HEIF exports retain selected camera metadata. GPS is removed by default. Originals are never changed. RAW/ARW is not supported.</string>
+    <string name="privacy_info">Exports keep all photo data, such as date, camera and lens. RAW/ARW is not supported.</string>
     <string name="enable_notifications">Enable progress notifications</string>
     <string name="save">Save</string>
     <string name="retry_later">Cleanup is in progress. Try again shortly.</string>
@@ -167,7 +167,7 @@
     <string name="editor_analyzing">Finding faces, eyes and background…</string>
     <string name="show_areas">AI areas</string>
     <string name="reset_all">Original</string>
-    <string name="no_face_hint">No face was found in this photo, so there is nothing to retouch here. Use Light, Color and Detail.</string>
+    <string name="no_face_hint">No face was found. If there is one, mark it yourself.</string>
     <string name="whole_picture_hint">No person was found, so these sliders change the whole picture.</string>
     <string name="discard_question">Close without saving your changes?</string>
     <string name="discard">Discard</string>
@@ -190,4 +190,16 @@
     <string name="found_animals">animals: %1$d</string>
     <string name="found_animal_face">animal face found</string>
     <string name="no_animal_hint">No animal was found in this photo. Use Light, Color and Detail.</string>
+    <string name="replace_question">Replace the original photo?</string>
+    <string name="replace_info">Save a copy keeps the original and adds _RF to the name, such as %1$s. Both keep the original date and all photo data.</string>
+    <string name="replace_jpeg_only">This original is not a JPEG, so it cannot be replaced. A copy is saved as %1$s with the original date and all photo data.</string>
+    <string name="save_copy">Save a copy</string>
+    <string name="replace_original">Replace original</string>
+    <string name="copy_instead">The original was not changed. Saving a copy instead.</string>
+    <string name="original_not_found">RawFlow cannot find or see the original in the gallery. Saving a copy instead.</string>
+    <string name="replace_failed">The original could not be replaced. Try again or save a copy.</string>
+    <string name="mark_face">Mark the face yourself</string>
+    <string name="mark_another">Mark another face</string>
+    <string name="mark_cancel">Stop marking</string>
+    <string name="mark_face_hint">Drag a circle over the face, from the hair to the chin.</string>
 </resources>

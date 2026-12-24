@@ -46,7 +46,7 @@
     <string name="vivid">Яркий</string>
     <string name="portrait">Портрет</string>
     <string name="mono">Чёрно-белый</string>
-    <string name="privacy_info">JPEG и HEIF сохраняют отдельные данные камеры. GPS по умолчанию удаляется. Оригиналы не изменяются. RAW/ARW не поддерживается.</string>
+    <string name="privacy_info">При экспорте сохраняются все данные снимка: дата, камера, объектив. RAW/ARW не поддерживается.</string>
     <string name="enable_notifications">Включить уведомления об обработке</string>
     <string name="save">Сохранить</string>
     <string name="retry_later">Выполняется очистка. Повторите чуть позже.</string>
@@ -167,7 +167,7 @@
     <string name="editor_analyzing">Поиск лиц, глаз и фона…</string>
     <string name="show_areas">Зоны ИИ</string>
     <string name="reset_all">Оригинал</string>
-    <string name="no_face_hint">На этом фото лицо не найдено, ретушировать нечего. Используйте «Свет», «Цвет» и «Детали».</string>
+    <string name="no_face_hint">Лицо не найдено. Если оно есть, отметьте его вручную.</string>
     <string name="whole_picture_hint">Человек не найден, поэтому эти ползунки меняют всё фото.</string>
     <string name="discard_question">Закрыть без сохранения изменений?</string>
     <string name="discard">Не сохранять</string>
@@ -192,4 +192,16 @@
     <string name="found_animals">животных: %1$d</string>
     <string name="found_animal_face">морда найдена</string>
     <string name="no_animal_hint">На этом фото животное не найдено. Используйте «Свет», «Цвет» и «Детали».</string>
+    <string name="replace_question">Заменить оригинал?</string>
+    <string name="replace_info">«Сохранить копию» оставит оригинал и добавит к имени _RF, например %1$s. Дата и все данные снимка сохранятся в обоих случаях.</string>
+    <string name="replace_jpeg_only">Этот оригинал не JPEG, поэтому заменить его нельзя. Копия будет сохранена как %1$s с исходной датой и всеми данными снимка.</string>
+    <string name="save_copy">Сохранить копию</string>
+    <string name="replace_original">Заменить оригинал</string>
+    <string name="copy_instead">Оригинал не изменён. Сохраняется копия.</string>
+    <string name="original_not_found">RawFlow не нашёл оригинал в галерее или не имеет к нему доступа. Сохраняется копия.</string>
+    <string name="replace_failed">Не удалось заменить оригинал. Повторите или сохраните копию.</string>
+    <string name="mark_face">Отметить лицо вручную</string>
+    <string name="mark_another">Отметить ещё одно лицо</string>
+    <string name="mark_cancel">Отменить отметку</string>
+    <string name="mark_face_hint">Обведите лицо: проведите пальцем от волос до подбородка.</string>
 </resources>
