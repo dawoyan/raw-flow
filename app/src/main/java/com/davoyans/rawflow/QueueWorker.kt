@@ -143,7 +143,8 @@ class QueueWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
     }
 
     private fun exists(uri: Uri): Boolean = runCatching {
-        resolver.query(uri, arrayOf(MediaStore.Images.Media._ID), null, null, null)?.use { it.moveToFirst() } == true
+        val query = android.os.Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE) }
+        resolver.query(uri, arrayOf(MediaStore.Images.Media._ID), query, null)?.use { it.moveToFirst() } == true
     }.getOrDefault(false)
 
     // Narrow lookup handles the crash window between MediaStore insert and Room reservation.

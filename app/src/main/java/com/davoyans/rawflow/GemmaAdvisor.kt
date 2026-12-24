@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 data class GemmaStatus(
     val modelInstalled: Boolean = false,
+    val filePresent: Boolean = false,
     val checksum: String = "",
     val busy: Boolean = false,
     val copying: Boolean = false,
@@ -39,6 +40,7 @@ class GemmaAdvisor(private val app: RawFlowApp) {
     private val prefs = app.getSharedPreferences("gemma_model", android.content.Context.MODE_PRIVATE)
     private val _state = MutableStateFlow(GemmaStatus(
         modelInstalled = model.isFile && model.length() == EXPECTED_BYTES && prefs.getString("sha256", "") == EXPECTED_SHA256,
+        filePresent = model.isFile,
         checksum = prefs.getString("sha256", "").orEmpty()
     ))
     val state = _state.asStateFlow()
@@ -59,9 +61,9 @@ class GemmaAdvisor(private val app: RawFlowApp) {
                             if (!it.isNull(1)) require(it.getLong(1) == EXPECTED_BYTES) { "Unexpected model size" }
                         }
                     }
-                    if (modelDir.usableSpace < EXPECTED_BYTES + STORAGE_RESERVE) throw StorageFull()
                     val temp = File(modelDir, "model.partial")
                     temp.delete()
+                    if (modelDir.usableSpace < EXPECTED_BYTES + STORAGE_RESERVE) throw StorageFull()
                     try {
                         val hash = copyAndHash(app.contentResolver.openInputStream(uri) ?: error("Cannot open model"), temp) {
                             if (cancel.get()) throw CancellationException()
@@ -77,7 +79,7 @@ class GemmaAdvisor(private val app: RawFlowApp) {
                         hash
                     } finally { temp.delete() }
                 }
-                _state.value = GemmaStatus(modelInstalled = true, checksum = digest)
+                _state.value = GemmaStatus(modelInstalled = true, filePresent = true, checksum = digest)
             } catch (_: CancellationException) {
                 _state.update { it.copy(busy = false, copying = false) }
             } catch (e: Exception) {
@@ -88,6 +90,7 @@ class GemmaAdvisor(private val app: RawFlowApp) {
 
     fun remove() {
         if (_state.value.busy) return
+        File(modelDir, "model.partial").delete()
         if (model.exists() && !model.delete()) {
             _state.update { it.copy(error = "Could not remove model") }
             return

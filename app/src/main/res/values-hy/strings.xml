@@ -69,4 +69,5 @@
     <string name="gemma_suggest">Առաջարկել ոճ</string>
     <string name="gemma_recommendation">Առաջարկվող ոճ՝ %1$s</string>
     <string name="gemma_apply">Կիրառել ոճը</string>
+    <string name="removing">Հեռացվում է</string>
 </resources>

@@ -69,4 +69,5 @@
     <string name="gemma_suggest">Предложить стиль</string>
     <string name="gemma_recommendation">Рекомендация: %1$s</string>
     <string name="gemma_apply">Применить стиль</string>
+    <string name="removing">Удаление</string>
 </resources>

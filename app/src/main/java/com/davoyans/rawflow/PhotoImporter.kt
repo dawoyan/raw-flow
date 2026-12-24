@@ -28,6 +28,13 @@ class PhotoImporter(private val app: RawFlowApp) {
     private fun pending() = journal.getStringSet("uris", emptySet()).orEmpty().toSet()
     private fun savePending(uris: Set<String>) { journal.edit().putStringSet("uris", uris).commit() }
     fun resumePending() {
+        app.scope.launch {
+            mutex.withLock {
+                withContext(Dispatchers.IO) {
+                    dao.pendingRemovals().forEach { finishRemoval(it) }
+                }
+            }
+        }
         val saved = pending().map(Uri::parse)
         if (saved.isNotEmpty()) submit(saved)
     }
@@ -126,15 +133,21 @@ class PhotoImporter(private val app: RawFlowApp) {
         app.scope.launch {
             mutex.withLock {
                 withContext(Dispatchers.IO) {
-                    if (dao.removeInactive(photo.id) > 0) {
-                        val file = File(photo.path)
-                        // Only our own private copies, including v1 root-level hashes.
-                        if (file.canonicalPath.startsWith(app.filesDir.canonicalPath + File.separator)) file.delete()
-                        app.thumbnails.evict(photo.sha256)
-                    }
+                    if (dao.beginRemove(photo.id) > 0) finishRemoval(photo)
                 }
             }
         }
+    }
+
+    private suspend fun finishRemoval(photo: Photo) {
+        val file = File(photo.path)
+        val privateCopy = runCatching { file.canonicalPath.startsWith(app.filesDir.canonicalPath + File.separator) }.getOrDefault(false)
+        if (!privateCopy || (file.exists() && !file.delete())) {
+            dao.removalFailed(photo.id, "Could not delete the private imported copy")
+            return
+        }
+        dao.finishRemove(photo.id)
+        app.thumbnails.evict(photo.sha256)
     }
 
     private suspend fun importOne(uri: Uri, prefs: Preferences): String {

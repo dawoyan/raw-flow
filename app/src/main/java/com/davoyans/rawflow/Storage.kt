@@ -38,7 +38,7 @@ data class Photo(
 
 @Dao
 interface PhotoDao {
-    @Query("SELECT * FROM Photo ORDER BY importedAt DESC, id DESC") fun observe(): Flow<List<Photo>>
+    @Query("SELECT * FROM Photo ORDER BY CASE WHEN capturedAt > 0 THEN capturedAt ELSE importedAt END DESC, id DESC") fun observe(): Flow<List<Photo>>
     @Query("SELECT * FROM Photo WHERE state IN ('Waiting', 'Optimizing') ORDER BY id LIMIT 1") suspend fun next(): Photo?
     @Query("SELECT * FROM Photo WHERE id = :id") suspend fun byId(id: Long): Photo?
     @Query("SELECT * FROM Photo WHERE sha256 = :hash LIMIT 1") suspend fun byHash(hash: String): Photo?
@@ -61,8 +61,14 @@ interface PhotoDao {
     suspend fun clearCancelledOutput(id: Long, revision: Int): Int
     @Query("UPDATE Photo SET state = 'Waiting', revision = revision + 1, progress = 0, error = NULL, outputUri = NULL, analysis = '', style = :style, maxEdge = :maxEdge WHERE id = :id AND state IN ('Failed', 'Cancelled', 'Ready') AND (state != 'Cancelled' OR outputUri IS NULL)")
     suspend fun requeue(id: Long, style: String, maxEdge: Int): Int
-    @Query("DELETE FROM Photo WHERE id = :id AND state IN ('Ready', 'Failed', 'Cancelled') AND (state != 'Cancelled' OR outputUri IS NULL)")
-    suspend fun removeInactive(id: Long): Int
+    @Query("UPDATE Photo SET state = 'Removing' WHERE id = :id AND state IN ('Ready', 'Failed', 'Cancelled') AND (state != 'Cancelled' OR outputUri IS NULL)")
+    suspend fun beginRemove(id: Long): Int
+    @Query("DELETE FROM Photo WHERE id = :id AND state = 'Removing'")
+    suspend fun finishRemove(id: Long): Int
+    @Query("SELECT * FROM Photo WHERE state = 'Removing'")
+    suspend fun pendingRemovals(): List<Photo>
+    @Query("UPDATE Photo SET state = 'Failed', error = :error WHERE id = :id AND state = 'Removing'")
+    suspend fun removalFailed(id: Long, error: String): Int
     @Query("SELECT * FROM Photo WHERE state = 'Cancelled' AND outputUri IS NOT NULL")
     suspend fun cancelledWithOutput(): List<Photo>
 }
@@ -121,7 +127,7 @@ class FlowSettings(context: Context) {
     val values = _values.asStateFlow()
     fun change(style: String = values.value.style, maxEdge: Int = values.value.maxEdge, paused: Boolean = values.value.paused) {
         _values.value = Preferences(style, maxEdge, paused)
-        prefs.edit().putString("style", style).putInt("maxEdge", maxEdge).putBoolean("paused", paused).apply()
+        prefs.edit().putString("style", style).putInt("maxEdge", maxEdge).putBoolean("paused", paused).commit()
     }
 }
 

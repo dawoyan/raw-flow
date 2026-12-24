@@ -181,6 +181,7 @@ private fun stateLabel(value: String): Int = when (value) {
     "Optimizing" -> R.string.optimizing
     "Failed" -> R.string.failed
     "Cancelled" -> R.string.cancelled
+    "Removing" -> R.string.removing
     else -> R.string.waiting
 }
 private fun styleLabel(value: String): Int = when (value) {
@@ -390,6 +391,8 @@ private fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences,
                 Text(stringResource(stateLabel(photo.state)), style = MaterialTheme.typography.titleMedium)
                 Text(stringResource(R.string.style_setting) + ": " + stringResource(styleLabel(photo.style)))
                 if (photo.width > 0) Text("${photo.width} × ${photo.height}")
+                val date = java.util.Date(photo.capturedAt.takeIf { it > 0 } ?: photo.importedAt)
+                Text(java.text.DateFormat.getDateTimeInstance().format(date), style = MaterialTheme.typography.bodySmall)
                 photo.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (photo.state == "Ready" && photo.analysis.isBlank()) {
                     Text(stringResource(R.string.legacy_copy), style = MaterialTheme.typography.bodySmall)
@@ -403,7 +406,9 @@ private fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences,
                     Text(stringResource(R.string.analysis_export, stats[5], stats[6]), style = MaterialTheme.typography.bodyMedium)
                 }
                 Spacer(Modifier.height(12.dp))
-                if (photo.active) {
+                if (photo.state == "Removing") {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else if (photo.active) {
                     if (photo.state == "Optimizing") LinearProgressIndicator(progress = { photo.progress / 100f }, modifier = Modifier.fillMaxWidth())
                     OutlinedButton(onClick = { confirmCancel = true }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.cancel_processing)) }
                 } else {
@@ -506,6 +511,7 @@ private fun SettingsDialog(prefs: Preferences, gemma: GemmaStatus, onChange: (Pr
                     TextButton(onClick = onGemmaRemove, enabled = !gemma.busy) { Text(stringResource(R.string.gemma_remove)) }
                 } else {
                     OutlinedButton(onClick = onGemmaInstall, enabled = !gemma.busy) { Text(stringResource(R.string.gemma_install)) }
+                    if (gemma.filePresent) TextButton(onClick = onGemmaRemove, enabled = !gemma.busy) { Text(stringResource(R.string.gemma_remove)) }
                 }
                 if (gemma.photoId == null) gemma.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
