@@ -602,6 +602,8 @@ private fun SettingsDialog(prefs: Preferences, gemma: GemmaStatus, learning: Loc
                     TextButton(onClick = onGemmaCancel) { Text(stringResource(R.string.cancel_processing)) }
                 } else if (gemma.modelInstalled) {
                     Text(stringResource(R.string.gemma_installed))
+                    OutlinedButton(onClick = onGemmaDirect, enabled = !gemma.busy) { Text(stringResource(R.string.gemma_use_existing)) }
+                    Text(stringResource(R.string.gemma_direct_info), style = MaterialTheme.typography.bodySmall)
                     if (gemma.checksum.isNotBlank()) Text("SHA-256: ${gemma.checksum}", style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = onGemmaRemove, enabled = !gemma.busy) { Text(stringResource(R.string.gemma_remove)) }
                 } else {
