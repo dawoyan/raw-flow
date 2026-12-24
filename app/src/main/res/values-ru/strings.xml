@@ -95,4 +95,7 @@
     <string name="gemma_connect_folder_info">Выберите Documents / Shared и нажмите «Использовать эту папку». RawFlow найдёт в ней Gemma.</string>
     <string name="gemma_use_existing">Использовать общую Gemma</string>
     <string name="gemma_direct_info">Android запросит доступ ко всем файлам, чтобы RawFlow мог читать существующую модель. Скачивание не требуется.</string>
+    <string name="gemma_log_copy">Копировать диагностику Gemma</string>
+    <string name="gemma_log_empty">События Gemma пока не записаны.</string>
+    <string name="gemma_log_copied">Диагностика скопирована</string>
 </resources>

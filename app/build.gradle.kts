@@ -11,8 +11,8 @@ android {
         applicationId = "com.davoyans.rawflow"
         minSdk = 31
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.2.8"
+        versionCode = 11
+        versionName = "0.2.9"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -34,7 +34,7 @@ dependencies {
     kapt("androidx.room:room-compiler:2.8.4")
     kapt("org.jetbrains.kotlin:kotlin-metadata-jvm:2.4.0")
     implementation("androidx.exifinterface:exifinterface:1.3.6")
-    implementation("com.google.ai.edge.litertlm:litertlm-android:0.19.1")
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.20.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")

@@ -30,6 +30,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -569,6 +570,8 @@ private fun SettingsDialog(prefs: Preferences, gemma: GemmaStatus, learning: Loc
     var style by remember { mutableStateOf(prefs.style) }
     var strength by remember { mutableIntStateOf(prefs.strength) }
     var keepGps by remember { mutableStateOf(prefs.keepGps) }
+    val context = LocalContext.current
+    val diagnostics by (context.applicationContext as RawFlowApp).gemma.diagnostics.collectAsState()
     AlertDialog(onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.settings)) },
         text = {
@@ -586,6 +589,13 @@ private fun SettingsDialog(prefs: Preferences, gemma: GemmaStatus, learning: Loc
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Text(stringResource(R.string.gemma_title), fontWeight = FontWeight.SemiBold)
                 Text(stringResource(R.string.gemma_info), style = MaterialTheme.typography.bodySmall)
+                val noDiagnostics = stringResource(R.string.gemma_log_empty)
+                val copied = stringResource(R.string.gemma_log_copied)
+                TextButton(onClick = {
+                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("RawFlow Gemma diagnostics", diagnostics.ifBlank { noDiagnostics }))
+                    Toast.makeText(context, copied, Toast.LENGTH_SHORT).show()
+                }) { Text(stringResource(R.string.gemma_log_copy)) }
                 if (gemma.busy && gemma.copying) {
                     Text(stringResource(R.string.gemma_download_progress, gemma.progress), style = MaterialTheme.typography.bodySmall)
                     LinearProgressIndicator(progress = { gemma.progress / 100f }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))

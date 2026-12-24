@@ -95,4 +95,7 @@
     <string name="gemma_connect_folder_info">Ընտրեք Documents / Shared և սեղմեք «Օգտագործել այս պանակը»։ RawFlow-ը կփնտրի Gemma-ն այնտեղ։</string>
     <string name="gemma_use_existing">Օգտագործել ընդհանուր Gemma-ն</string>
     <string name="gemma_direct_info">Android-ը կպահանջի բոլոր ֆայլերի հասանելիություն՝ առկա մոդելը կարդալու համար։ Ներբեռնում անհրաժեշտ չէ։</string>
+    <string name="gemma_log_copy">Պատճենել Gemma-ի ախտորոշումը</string>
+    <string name="gemma_log_empty">Gemma-ի գրառումներ դեռ չկան։</string>
+    <string name="gemma_log_copied">Ախտորոշումը պատճենված է</string>
 </resources>

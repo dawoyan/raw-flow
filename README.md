@@ -1,6 +1,6 @@
 # RawFlow Mobile
 
-Android 12+ photo import, local enhancement, and export for Sony camera and phone images. Application ID: `com.davoyans.rawflow`. Version 0.2.5 is an incomplete stage A development preview pending device verification.
+Android 12+ photo import, local enhancement, and export for Sony camera and phone images. Application ID: `com.davoyans.rawflow`. Version 0.2.9 is an incomplete stage A development preview pending device verification.
 
 ## Features
 
@@ -19,11 +19,11 @@ Android 12+ photo import, local enhancement, and export for Sony camera and phon
 
 The standard photo pipeline does not need a model. To use optional on-device recommendations, select the existing `Documents/Shared/gemma-4-e2b.litertlm` in Settings. RawFlow retains read access through Android's document picker; it does not copy or delete the shared model. If the model is absent, the Settings download button saves it to the same shared location over Wi-Fi and verifies its pinned SHA-256. The expected file is 2,588,147,712 bytes. Disconnecting it in RawFlow does not affect other apps.
 
-The model receives a downscaled image and suggests a style for your review. The app uses LiteRT-LM 0.19.1 on-device. Model access and inference still require testing on a compatible ARM64 device with sufficient memory. No model is bundled and the ordinary photo pipeline works without one.
+The model receives a downscaled image and suggests a style for your review. The app tries GPU and then CPU, and Settings can copy diagnostic logs containing startup stages and errors. The app uses LiteRT-LM 0.20.0 on-device. Model access and inference still require testing on a compatible ARM64 device with sufficient memory. No model is bundled and the ordinary photo pipeline works without one.
 
 ## Build and test
 
-JDK 17, Android SDK platform 35. The Gradle wrapper uses 8.11.1.
+JDK 17, Android SDK platform 35. The Gradle wrapper uses 9.3.1.
 
 ```sh
 ./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest

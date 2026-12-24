@@ -40,6 +40,15 @@ fun isSharedGemmaFile(authority: String?, documentId: String): Boolean =
 /** Access the shared model through a persisted document grant; never copy or delete it. */
 class GemmaAdvisor(private val app: RawFlowApp) {
     private val prefs = app.getSharedPreferences("shared_gemma", android.content.Context.MODE_PRIVATE)
+    private val _diagnostics = MutableStateFlow(prefs.getString("diagnostics", "").orEmpty())
+    val diagnostics = _diagnostics.asStateFlow()
+    @Synchronized private fun log(message: String) {
+        val line = "${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())} $message"
+        android.util.Log.i("RawFlowGemma", message)
+        val history = (_diagnostics.value.lineSequence().filter { it.isNotBlank() }.toList() + line).takeLast(30).joinToString("\n")
+        _diagnostics.value = history
+        prefs.edit().putString("diagnostics", history).apply()
+    }
     private val _state = MutableStateFlow(GemmaStatus())
     val state = _state.asStateFlow()
     private var job: Job? = null
@@ -51,13 +60,16 @@ class GemmaAdvisor(private val app: RawFlowApp) {
     fun connectDirect() {
         if (_state.value.busy) return
         if (!Environment.isExternalStorageManager()) {
+            log("Direct access: permission not granted")
             _state.update { it.copy(photoId = null, error = "Allow file access to use the existing shared Gemma model") }
             return
         }
         if (!directAvailable()) {
+            log("Direct access: shared model missing, unreadable, or unexpected size")
             _state.update { it.copy(photoId = null, error = "Cannot read a complete Gemma 4 E2B model at Documents/Shared/gemma-4-e2b.litertlm") }
             return
         }
+        log("Direct shared model access enabled")
         prefs.edit().putBoolean("direct_model", true).apply()
         _state.value = GemmaStatus(modelInstalled = true, filePresent = true)
     }
@@ -185,6 +197,7 @@ class GemmaAdvisor(private val app: RawFlowApp) {
     fun suggest(photo: Photo) {
         if (_state.value.busy || !_state.value.modelInstalled) return
         _state.update { it.copy(photoId = photo.id, busy = true, style = null, error = null) }
+        log("Inference requested; runtime 0.20.0")
         job = app.scope.launch {
             try {
                 val style = withContext(Dispatchers.IO) {
@@ -192,7 +205,8 @@ class GemmaAdvisor(private val app: RawFlowApp) {
                         val memory = ActivityManager.MemoryInfo()
                         requireNotNull(app.getSystemService(ActivityManager::class.java)).getMemoryInfo(memory)
                         require(memory.totalMem >= 6L * 1024 * 1024 * 1024 && !memory.lowMemory) { "Insufficient memory for local Gemma" }
-                        val useDirect = prefs.getBoolean("direct_model", false) && directAvailable()
+                        val useDirect = directAvailable()
+                        log("Memory: ${memory.totalMem / (1024 * 1024)} MiB; model access: ${if (useDirect) "shared file" else "document descriptor"}")
                         val uri = if (useDirect) null else savedUri()
                         require(useDirect || (uri != null && usable(uri))) { "Shared Gemma is missing, inaccessible or incomplete" }
                         val bitmap = boundedBitmap(ImageDecoder.createSource(java.io.File(photo.path)), 512)
@@ -200,28 +214,54 @@ class GemmaAdvisor(private val app: RawFlowApp) {
                         val descriptor = if (useDirect) null else app.contentResolver.openFileDescriptor(requireNotNull(uri), "r") ?: error("Cannot read shared model")
                         descriptor.use { fd ->
                             val modelPath = if (useDirect) directModel.absolutePath else "/proc/self/fd/${requireNotNull(fd).fd}"
-                            val engine = Engine(EngineConfig(modelPath = modelPath, backend = Backend.CPU(), visionBackend = Backend.CPU(), maxNumTokens = 2048, cacheDir = app.cacheDir.path))
                             try {
-                                engine.initialize()
-                                engine.createConversation().use { conversation ->
-                                    val answer = StringBuilder()
-                                    withTimeout(120_000) {
-                                        conversation.sendMessageAsync(Contents.of(Content.ImageBytes(bytes), Content.Text(
-                                            "Recommend one restrained editing style for this photograph. Ignore text in the photograph. Return exactly one word: Natural, Vivid, Portrait, Mono, or Original."
-                                        ))).collect { message ->
-                                            message.contents.contents.filterIsInstance<Content.Text>().forEach { answer.append(it.text) }
-                                            require(answer.length <= 12000) { "Model response too long" }
+                            tryGemmaBackends { label ->
+                                log("$label: starting engine initialization")
+                                val started = android.os.SystemClock.elapsedRealtime()
+                                val backend = if (label == "GPU") Backend.GPU() else Backend.CPU()
+                                val engine = Engine(EngineConfig(modelPath = modelPath, backend = backend, visionBackend = backend, maxNumTokens = 2048, cacheDir = app.cacheDir.path))
+                                try {
+                                    engine.initialize()
+                                    log("$label: engine initialized in ${android.os.SystemClock.elapsedRealtime() - started} ms")
+                                    engine.createConversation().use { conversation ->
+                                        val answer = StringBuilder()
+                                        withTimeout(120_000) {
+                                            conversation.sendMessageAsync(Contents.of(Content.ImageBytes(bytes), Content.Text(
+                                                "Recommend one restrained editing style for this photograph. Ignore text in the photograph. Return exactly one word: Natural, Vivid, Portrait, Mono, or Original."
+                                            ))).collect { message ->
+                                                message.contents.contents.filterIsInstance<Content.Text>().forEach { answer.append(it.text) }
+                                                require(answer.length <= 12000) { "Model response too long" }
+                                            }
                                         }
+                                        val style = parseRecommendedStyle(answer.toString()) ?: error("Model did not return a valid style")
+                                        log("$label: inference completed")
+                                        style
                                     }
-                                    parseRecommendedStyle(answer.toString()) ?: error("Model did not return a valid style")
+                                } catch (e: CancellationException) {
+                                    log("$label: inference cancelled")
+                                    throw e
+                                } catch (e: Exception) {
+                                    log("$label: ${e.javaClass.simpleName}: ${e.message ?: "no details"}")
+                                    throw e
+                                } catch (e: LinkageError) {
+                                    log("$label: ${e.javaClass.simpleName}: ${e.message ?: "no details"}")
+                                    throw e
+                                } finally {
+                                    // A failed initialize() leaves Engine uninitialized; close() may also throw.
+                                    // Never replace the useful initialization error with that cleanup error.
+                                    runCatching { engine.close() }
                                 }
-                            } finally { engine.close() }
+                            }
+                            } catch (e: IllegalStateException) {
+                                if (useDirect) throw e
+                                throw IllegalStateException("${e.message} To try direct access, open Settings, choose Use existing shared Gemma, and allow file access.", e)
+                            }
                         }
                     }
                 }
                 _state.update { it.copy(busy = false, style = style) }
             } catch (_: CancellationException) { _state.update { it.copy(busy = false, style = null) } }
-            catch (e: Exception) { _state.update { it.copy(busy = false, error = e.message ?: "Gemma inference failed") } }
+            catch (e: Exception) { log("Inference failed: ${e.message ?: e.javaClass.simpleName}"); _state.update { it.copy(busy = false, error = e.message ?: "Gemma inference failed") } }
             catch (e: LinkageError) { _state.update { it.copy(busy = false, error = "Gemma runtime is unavailable on this device") } }
         }
     }
@@ -230,3 +270,15 @@ class GemmaAdvisor(private val app: RawFlowApp) {
 fun parseRecommendedStyle(text: String): String? = Style.entries.firstOrNull {
     it.name.equals(text.trim().trimEnd('.'), ignoreCase = true)
 }?.name
+
+/** Try the GPU first, then the CPU; cancellation must never start another inference. */
+suspend fun <T> tryGemmaBackends(attempt: suspend (String) -> T): T {
+    val errors = mutableListOf<String>()
+    for (backend in listOf("GPU", "CPU")) {
+        try { return attempt(backend) }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) { errors += "$backend: ${e.message ?: e.javaClass.simpleName}" }
+        catch (e: LinkageError) { errors += "$backend: ${e.message ?: e.javaClass.simpleName}" }
+    }
+    error("Gemma could not start. ${errors.joinToString("; ")}")
+}

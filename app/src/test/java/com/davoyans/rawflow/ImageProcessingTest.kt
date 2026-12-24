@@ -1,6 +1,8 @@
 package com.davoyans.rawflow
 
 import org.junit.Assert.*
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CancellationException
 import org.junit.Test
 import java.io.File
 
@@ -64,6 +66,30 @@ class ImageProcessingTest {
         val color = correctedPixel(0xffdd4820.toInt(), tone)
         assertEquals(color ushr 16 and 255, color ushr 8 and 255)
         assertEquals(color ushr 8 and 255, color and 255)
+    }
+
+    @Test fun gemmaFallsBackFromGpuAndPreservesRealErrors() = runBlocking {
+        val tried = mutableListOf<String>()
+        val answer = tryGemmaBackends { backend ->
+            tried += backend
+            if (backend == "GPU") error("GPU unavailable")
+            "Natural"
+        }
+        assertEquals("Natural", answer)
+        assertEquals(listOf("GPU", "CPU"), tried)
+        val error = try {
+            tryGemmaBackends<String> { backend -> error("$backend init failed") }
+            fail("Expected failure")
+            ""
+        } catch (e: IllegalStateException) { e.message.orEmpty() }
+        assertTrue(error.contains("GPU init failed"))
+        assertTrue(error.contains("CPU init failed"))
+        val cancelled = mutableListOf<String>()
+        try {
+            tryGemmaBackends<String> { backend -> cancelled += backend; throw CancellationException("cancelled") }
+            fail("Expected cancellation")
+        } catch (_: CancellationException) { }
+        assertEquals(listOf("GPU"), cancelled)
     }
 
     @Test fun sharedGemmaFolderSelectionMustMatchDeviceAndPath() {
