@@ -66,6 +66,12 @@ class ImageProcessingTest {
         assertEquals(color ushr 8 and 255, color and 255)
     }
 
+    @Test fun sharedGemmaFolderSelectionMustMatchDeviceAndPath() {
+        assertTrue(isSharedGemmaFolder("com.android.externalstorage.documents", "primary:Documents/Shared"))
+        assertFalse(isSharedGemmaFolder("com.android.externalstorage.documents", "primary:Documents"))
+        assertFalse(isSharedGemmaFolder("other.provider", "primary:Documents/Shared"))
+    }
+
     @Test fun onlyAllowedModelStylesMayBeApplied() {
         assertEquals("Natural", parseRecommendedStyle("  natural. "))
         assertEquals("Mono", parseRecommendedStyle("Mono"))

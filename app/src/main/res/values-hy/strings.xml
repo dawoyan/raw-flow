@@ -91,4 +91,6 @@
     <string name="learning_settings">Ուսուցումը ձեր ընտրությամբ մեղմացնում է ապագա մշակումները։ Gemma-ն չի վերաուսուցանվում։</string>
     <string name="reset_learning">Ջնջել սովորած նախընտրությունները</string>
     <string name="effective_strength">Կիրառված ուժգնությունը՝ %1$d%%</string>
+    <string name="gemma_connect_folder">Միացնել Shared պանակը</string>
+    <string name="gemma_connect_folder_info">Ընտրեք Documents / Shared և սեղմեք «Օգտագործել այս պանակը»։ RawFlow-ը կփնտրի Gemma-ն այնտեղ։</string>
 </resources>

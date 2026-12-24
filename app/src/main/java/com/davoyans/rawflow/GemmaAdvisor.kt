@@ -21,10 +21,15 @@ data class GemmaStatus(
     val progress: Int = 0, val photoId: Long? = null, val style: String? = null, val error: String? = null
 )
 
+private const val SHARED_FOLDER_ID = "primary:Documents/Shared"
+private const val STORAGE_AUTHORITY = "com.android.externalstorage.documents"
 private const val MODEL_ID = "primary:Documents/Shared/gemma-4-e2b.litertlm"
 private const val MODEL_BYTES = 2_588_147_712L
 private const val MODEL_SHA256 = "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c"
 private const val MODEL_URL = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/2e12bfd869b2962984f97a1f2a26807316d534cc/gemma-4-E2B-it.litertlm"
+
+fun isSharedGemmaFolder(authority: String?, documentId: String): Boolean =
+    authority == STORAGE_AUTHORITY && documentId == SHARED_FOLDER_ID
 
 /** Access the shared model through a persisted document grant; never copy or delete it. */
 class GemmaAdvisor(private val app: RawFlowApp) {
@@ -117,6 +122,21 @@ class GemmaAdvisor(private val app: RawFlowApp) {
             }
         }
     }
+    fun connectFolder(tree: Uri) {
+        if (_state.value.busy) return
+        try {
+            require(isSharedGemmaFolder(tree.authority, DocumentsContract.getTreeDocumentId(tree))) {
+                "Choose the Shared folder inside Internal storage / Documents"
+            }
+            val document = DocumentsContract.buildDocumentUriUsingTree(tree, MODEL_ID)
+            app.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            require(usable(document)) { "Gemma is not accessible in Documents/Shared. Download it using the button in Settings." }
+            val oldGrant = prefs.getString("folder_grant", null)?.let(Uri::parse)
+            oldGrant?.takeIf { it != tree }?.let { runCatching { app.contentResolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+            prefs.edit().remove("installed_download_id").putString("uri", document.toString()).putString("folder_grant", tree.toString()).apply()
+            _state.value = GemmaStatus(modelInstalled = true, filePresent = true)
+        } catch (e: Exception) { _state.update { it.copy(photoId = null, error = e.message ?: "Could not access the shared folder") } }
+    }
     fun install(uri: Uri) {
         if (_state.value.busy) return
         try {
@@ -124,14 +144,16 @@ class GemmaAdvisor(private val app: RawFlowApp) {
             app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             require(usable(uri)) { "Shared Gemma is missing, inaccessible or incomplete" }
             savedUri()?.takeIf { it != uri }?.let { runCatching { app.contentResolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
-            prefs.edit().remove("installed_download_id").putString("uri", uri.toString()).apply()
+            prefs.getString("folder_grant", null)?.let { old -> runCatching { app.contentResolver.releasePersistableUriPermission(Uri.parse(old), Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+            prefs.edit().remove("folder_grant").remove("installed_download_id").putString("uri", uri.toString()).apply()
             _state.value = GemmaStatus(modelInstalled = true, filePresent = true)
-        } catch (e: Exception) { _state.update { it.copy(error = e.message ?: "Could not access shared Gemma") } }
+        } catch (e: Exception) { _state.update { it.copy(photoId = null, error = e.message ?: "Could not access shared Gemma") } }
     }
     fun remove() {
         if (_state.value.busy) return
         savedUri()?.let { runCatching { app.contentResolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
-        prefs.edit().remove("uri").remove("installed_download_id").apply()
+        prefs.getString("folder_grant", null)?.let { old -> runCatching { app.contentResolver.releasePersistableUriPermission(Uri.parse(old), Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+        prefs.edit().remove("uri").remove("folder_grant").remove("installed_download_id").apply()
         _state.value = GemmaStatus()
     }
     fun suggest(photo: Photo) {

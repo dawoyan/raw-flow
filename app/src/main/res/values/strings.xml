@@ -91,4 +91,6 @@
     <string name="learning_settings">Learning uses your choices to make future corrections gentler. Gemma is not retrained.</string>
     <string name="reset_learning">Reset learned preferences</string>
     <string name="effective_strength">Applied strength: %1$d%%</string>
+    <string name="gemma_connect_folder">Connect Shared folder</string>
+    <string name="gemma_connect_folder_info">Select Documents / Shared, then tap “Use this folder”. RawFlow will look for Gemma inside it.</string>
 </resources>

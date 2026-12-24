@@ -91,4 +91,6 @@
     <string name="learning_settings">Обучение использует ваш выбор для более мягкой обработки будущих фото. Gemma не переобучается.</string>
     <string name="reset_learning">Сбросить предпочтения</string>
     <string name="effective_strength">Применённая интенсивность: %1$d%%</string>
+    <string name="gemma_connect_folder">Подключить папку Shared</string>
+    <string name="gemma_connect_folder_info">Выберите Documents / Shared и нажмите «Использовать эту папку». RawFlow найдёт в ней Gemma.</string>
 </resources>

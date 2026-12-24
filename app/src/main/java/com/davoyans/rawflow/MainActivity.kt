@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
     private val picker = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(100)) { imports(it) }
     private val files = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { imports(it) }
     private val modelFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(app.gemma::install) }
+    private val modelFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> uri?.let(app.gemma::connectFolder) }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -117,6 +118,7 @@ class MainActivity : ComponentActivity() {
                     onGemmaInstall = { modelFile.launch(arrayOf("*/*")) },
                     onGemmaRemove = app.gemma::remove,
                     onGemmaDownload = app.gemma::download,
+                    onGemmaFolder = { modelFolder.launch(android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents/Shared")) },
                     onGemmaCancel = app.gemma::cancel,
                     onGemmaSuggest = app.gemma::suggest
                 )
@@ -232,7 +234,7 @@ private fun LibraryScreen(
     onCancel: (Long) -> Unit, onRequeue: (Photo, String, Int) -> Unit,
     onShare: (Photo) -> Unit, onOpen: (Photo) -> Unit, onNotifications: () -> Unit,
     onResumeImports: () -> Unit, onRemove: (Photo) -> Unit, onGemmaInstall: () -> Unit, onGemmaRemove: () -> Unit,
-    onGemmaCancel: () -> Unit, onGemmaSuggest: (Photo) -> Unit, onGemmaDownload: () -> Unit
+    onGemmaCancel: () -> Unit, onGemmaSuggest: (Photo) -> Unit, onGemmaDownload: () -> Unit, onGemmaFolder: () -> Unit
 ) {
     var filter by rememberSaveable { mutableStateOf("All") }
     var query by rememberSaveable { mutableStateOf("") }
@@ -343,7 +345,7 @@ private fun LibraryScreen(
             onRemove = { onRemove(photo); selected = null },
             onSuggest = { onGemmaSuggest(photo) }, onGemmaCancel = onGemmaCancel)
     }
-    if (settings) SettingsDialog(prefs, gemma, learning, onChange, { settings = false }, onNotifications, onGemmaInstall, onGemmaRemove, onGemmaCancel, onGemmaDownload)
+    if (settings) SettingsDialog(prefs, gemma, learning, onChange, { settings = false }, onNotifications, onGemmaInstall, onGemmaRemove, onGemmaCancel, onGemmaDownload, onGemmaFolder)
 }
 
 @Composable
@@ -550,7 +552,7 @@ private fun StyleOptions(style: String, strength: Int, onStyle: (String) -> Unit
 
 @Composable
 private fun SettingsDialog(prefs: Preferences, gemma: GemmaStatus, learning: LocalLearning, onChange: (Preferences) -> Unit, onDismiss: () -> Unit,
-                           onNotifications: () -> Unit, onGemmaInstall: () -> Unit, onGemmaRemove: () -> Unit, onGemmaCancel: () -> Unit, onGemmaDownload: () -> Unit) {
+                           onNotifications: () -> Unit, onGemmaInstall: () -> Unit, onGemmaRemove: () -> Unit, onGemmaCancel: () -> Unit, onGemmaDownload: () -> Unit, onGemmaFolder: () -> Unit) {
     var style by remember { mutableStateOf(prefs.style) }
     var strength by remember { mutableIntStateOf(prefs.strength) }
     var keepGps by remember { mutableStateOf(prefs.keepGps) }
@@ -580,6 +582,8 @@ private fun SettingsDialog(prefs: Preferences, gemma: GemmaStatus, learning: Loc
                     if (gemma.checksum.isNotBlank()) Text("SHA-256: ${gemma.checksum}", style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = onGemmaRemove, enabled = !gemma.busy) { Text(stringResource(R.string.gemma_remove)) }
                 } else {
+                    OutlinedButton(onClick = onGemmaFolder, enabled = !gemma.busy) { Text(stringResource(R.string.gemma_connect_folder)) }
+                    Text(stringResource(R.string.gemma_connect_folder_info), style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = onGemmaInstall, enabled = !gemma.busy) { Text(stringResource(R.string.gemma_install)) }
                     Button(onClick = onGemmaDownload, enabled = !gemma.busy) { Text(stringResource(R.string.gemma_download)) }
                     Text(stringResource(R.string.gemma_download_info), style = MaterialTheme.typography.bodySmall)
