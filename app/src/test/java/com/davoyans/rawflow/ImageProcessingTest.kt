@@ -48,6 +48,17 @@ class ImageProcessingTest {
         }
     }
 
+    @Test fun preferenceLearningIsBoundedAndScopedByBrightness() {
+        assertEquals("dark", brightnessGroup(50.0))
+        assertEquals("mid", brightnessGroup(100.0))
+        assertEquals("bright", brightnessGroup(200.0))
+        assertEquals(80, learnedStrength(80, 0, 0))
+        assertTrue(learnedStrength(80, 10, 0) < 80)
+        assertTrue(learnedStrength(80, 10, 10) > learnedStrength(80, 10, 0))
+        assertTrue(learnedStrength(80, 10000, 0) >= 40)
+        assertEquals(0, learnedStrength(0, 10, 0))
+    }
+
     @Test fun monochromeKeepsChannelsEqual() {
         val tone = toneFor(ImageStats(115.0, 12, 220, 0.0, 0.0), Style.Mono)
         val color = correctedPixel(0xffdd4820.toInt(), tone)

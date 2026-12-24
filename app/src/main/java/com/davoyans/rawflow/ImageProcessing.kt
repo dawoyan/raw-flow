@@ -97,7 +97,7 @@ fun boundedBitmap(source: ImageDecoder.Source, maxEdge: Int, mutable: Boolean = 
 data class ProcessedImage(val analysis: String)
 
 class ImageProcessor {
-    suspend fun process(photo: Photo, output: File, keepGps: Boolean = false, checkpoint: suspend (Int) -> Unit): ProcessedImage {
+    suspend fun process(photo: Photo, output: File, keepGps: Boolean = false, learning: LocalLearning? = null, checkpoint: suspend (Int) -> Unit): ProcessedImage {
         checkpoint(5)
         val file = File(photo.path)
         require(file.isFile) { "Original private copy is missing" }
@@ -120,7 +120,8 @@ class ImageProcessor {
             val stats = analyzeHistogram(histogram)
             val style = Style.from(photo.style)
             val baseTone = toneFor(stats, style)
-            val amount = photo.strength.coerceIn(0, 100) / 100.0
+            val effectiveStrength = learning?.strength(photo.style, stats.mean, photo.strength) ?: photo.strength.coerceIn(0, 100)
+            val amount = effectiveStrength / 100.0
             val tone = baseTone.copy(lift = baseTone.lift * amount, contrast = 1.0 + (baseTone.contrast - 1.0) * amount,
                 saturation = 1.0 + (baseTone.saturation - 1.0) * amount, warmth = baseTone.warmth * amount,
                 mono = baseTone.mono && amount > 0.0)
@@ -151,7 +152,7 @@ class ImageProcessor {
             return ProcessedImage(listOf(
                 stats.mean.roundToInt(), stats.low, stats.high,
                 (stats.clippedShadows * 100).roundToInt(), (stats.clippedHighlights * 100).roundToInt(),
-                bitmap.width, bitmap.height, if (corrected) 1 else 0
+                bitmap.width, bitmap.height, if (corrected) 1 else 0, effectiveStrength
             ).joinToString(","))
         } finally { bitmap.recycle() }
     }

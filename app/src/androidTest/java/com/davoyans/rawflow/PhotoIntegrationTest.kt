@@ -69,6 +69,28 @@ class PhotoIntegrationTest {
         } finally { db.close() }
     }
 
+    @Test fun learningVotesCanBeChangedWithoutDoubleCounting() {
+        val learning = LocalLearning(InstrumentationRegistry.getInstrumentation().context)
+        learning.reset()
+        try {
+            val photo = Photo(id = 1, sha256 = "feedback-test", path = "unused", importedAt = 1, state = "Ready",
+                analysis = "40,10,200,0,0,100,100,1,100")
+            assertEquals(100, learning.strength("Natural", 40.0, 100))
+            learning.vote(photo, false)
+            val reduced = learning.strength("Natural", 40.0, 100)
+            assertTrue(reduced < 100)
+            learning.vote(photo, false)
+            assertEquals(reduced, learning.strength("Natural", 40.0, 100))
+            assertEquals(100, learning.strength("Vivid", 40.0, 100))
+            assertEquals(100, learning.strength("Natural", 180.0, 100))
+            learning.vote(photo, true)
+            assertEquals("after", learning.choice(photo))
+            assertEquals(100, learning.strength("Natural", 40.0, 100))
+            learning.reset()
+            assertNull(learning.choice(photo))
+        } finally { learning.reset() }
+    }
+
     @Test fun missingProcessedPhotoIsNotShownAsOriginal() = runBlocking {
         val source = File.createTempFile("before", ".jpg", context.cacheDir)
         try {

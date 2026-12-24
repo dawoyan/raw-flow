@@ -111,6 +111,7 @@ class RawFlowApp : Application() {
     val settings by lazy { FlowSettings(this) }
     val importer by lazy { PhotoImporter(this) }
     val thumbnails by lazy { ThumbnailCache(this) }
+    val learning by lazy { LocalLearning(this) }
     val heavyWork = kotlinx.coroutines.sync.Mutex()
     val gemma by lazy { GemmaAdvisor(this) }
 

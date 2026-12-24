@@ -70,7 +70,7 @@ class QueueWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                 }
             }
             try {
-                val processed = app.heavyWork.withLock { ImageProcessor().process(photo, temp, app.settings.values.value.keepGps, ::checkpoint) }
+                val processed = app.heavyWork.withLock { ImageProcessor().process(photo, temp, app.settings.values.value.keepGps, app.learning, ::checkpoint) }
                 checkpoint(91)
                 // Reuse the reserved pending item after an interrupted job.
                 if (uri == null || !exists(uri!!)) {

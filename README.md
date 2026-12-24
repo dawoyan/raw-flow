@@ -1,12 +1,13 @@
 # RawFlow Mobile
 
-Android 12+ photo import, local enhancement, and export for Sony camera and phone images. Application ID: `com.davoyans.rawflow`. Version 0.2.4 is an incomplete stage A development preview pending device verification.
+Android 12+ photo import, local enhancement, and export for Sony camera and phone images. Application ID: `com.davoyans.rawflow`. Version 0.2.5 is an incomplete stage A development preview pending device verification.
 
 ## Features
 
 - Import JPEG and HEIF photos with Photo Picker, the document browser, or the Android share sheet. The app never modifies a source photo.
 - SHA-256 deduplication, streamed private copies, a persisted pending-import journal, and a Room processing queue with an in-place migration from the original preview.
 - Responsive thumbnail grid, lazy memory-bounded preview decoding, EXIF orientation handling, filename search, status filters, sorting, enlarged original/output comparison, share/open, retry, and remove-from-library confirmation. Removing an entry retains camera originals and exported photos.
+- Optional local preference learning from Before/After feedback adjusts future correction strength for photos with similar brightness and the same style. It only reduces strength, can be reset, and does not retrain Gemma.
 - Local histogram analysis and conservative, deterministic brightness/contrast/color adjustments. Selectable styles: Natural, Bright and Vivid, with a strength control. Previously stored legacy styles remain readable.
 - Output currently defaults to a maximum edge of 4096 pixels, with an additional heap-dependent pixel budget to avoid excessive allocation. Processing never upscales. Actual output dimensions appear in the photo details.
 - Export to Pictures/RawFlow as 95-quality JPEG with a capture-time/hash/ID-based unique filename. Re-encoding retains selected camera and capture-time EXIF fields, normalizes orientation, and does not copy XMP or maker notes. GPS is omitted by default and can be retained in Settings. Capture time is also retained for naming and MediaStore date metadata.

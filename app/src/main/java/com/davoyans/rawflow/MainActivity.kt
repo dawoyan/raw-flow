@@ -98,7 +98,7 @@ class MainActivity : ComponentActivity() {
                 surfaceVariant = Color(0xFFE4E8EF), onSurface = Color(0xFF17212C)
             )) {
                 LibraryScreen(
-                    photos, preferences, importing, app.thumbnails, gemma,
+                    photos, preferences, importing, app.thumbnails, gemma, app.learning,
                     onImport = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     onFiles = { files.launch(arrayOf("image/*")) },
                     onChange = { app.settings.change(it.style, it.maxEdge, it.paused, it.keepGps, it.strength); if (!it.paused) app.schedule() },
@@ -227,7 +227,7 @@ private fun styleLabel(value: String): Int = when (value) {
 
 @Composable
 private fun LibraryScreen(
-    photos: List<Photo>, prefs: Preferences, importing: ImportStatus, cache: ThumbnailCache, gemma: GemmaStatus,
+    photos: List<Photo>, prefs: Preferences, importing: ImportStatus, cache: ThumbnailCache, gemma: GemmaStatus, learning: LocalLearning,
     onImport: () -> Unit, onFiles: () -> Unit, onChange: (Preferences) -> Unit,
     onCancel: (Long) -> Unit, onRequeue: (Photo, String, Int) -> Unit,
     onShare: (Photo) -> Unit, onOpen: (Photo) -> Unit, onNotifications: () -> Unit,
@@ -337,13 +337,13 @@ private fun LibraryScreen(
         }
     }
     photos.firstOrNull { it.id == selected }?.let { photo ->
-        PhotoViewer(photo, cache, prefs, gemma, onDismiss = { selected = null }, onCancel = { onCancel(photo.id) },
+        PhotoViewer(photo, cache, prefs, gemma, learning, onDismiss = { selected = null }, onCancel = { onCancel(photo.id) },
             onRequeue = { style, strength -> onRequeue(photo, style, strength) },
             onShare = { onShare(photo) }, onOpen = { onOpen(photo) },
             onRemove = { onRemove(photo); selected = null },
             onSuggest = { onGemmaSuggest(photo) }, onGemmaCancel = onGemmaCancel)
     }
-    if (settings) SettingsDialog(prefs, gemma, onChange, { settings = false }, onNotifications, onGemmaInstall, onGemmaRemove, onGemmaCancel, onGemmaDownload)
+    if (settings) SettingsDialog(prefs, gemma, learning, onChange, { settings = false }, onNotifications, onGemmaInstall, onGemmaRemove, onGemmaCancel, onGemmaDownload)
 }
 
 @Composable
@@ -398,9 +398,11 @@ private fun PreviewImage(photo: Photo, cache: ThumbnailCache, edge: Int, origina
 }
 
 @Composable
-private fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences, gemma: GemmaStatus, onDismiss: () -> Unit,
+private fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences, gemma: GemmaStatus, learning: LocalLearning, onDismiss: () -> Unit,
                         onCancel: () -> Unit, onRequeue: (String, Int) -> Unit, onShare: () -> Unit, onOpen: () -> Unit,
                         onRemove: () -> Unit, onSuggest: () -> Unit, onGemmaCancel: () -> Unit) {
+    val learningRevision by learning.revision.collectAsState()
+    val feedback = remember(photo.id, photo.revision, learningRevision) { learning.choice(photo) }
     var comparisonMode by rememberSaveable(photo.id) { mutableStateOf("compare") }
     var confirmCancel by remember { mutableStateOf(false) }
     var reprocess by remember { mutableStateOf(false) }
@@ -458,6 +460,16 @@ private fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences,
                     Text(stringResource(R.string.analysis_brightness, stats[0], stats[1], stats[2]), style = MaterialTheme.typography.bodyMedium)
                     Text(stringResource(R.string.analysis_clipping, stats[3], stats[4]), style = MaterialTheme.typography.bodyMedium)
                     Text(stringResource(R.string.analysis_export, stats[5], stats[6]), style = MaterialTheme.typography.bodyMedium)
+                    stats.getOrNull(8)?.let { Text(stringResource(R.string.effective_strength, it), style = MaterialTheme.typography.bodyMedium) }
+                }
+                if (photo.state == "Ready" && stats.getOrNull(7) == 1) {
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    Text(stringResource(R.string.learning_question), style = MaterialTheme.typography.titleSmall)
+                    Text(stringResource(R.string.learning_hint), style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = feedback == "before", onClick = { learning.vote(photo, false) }, label = { Text(stringResource(R.string.prefer_before)) })
+                        FilterChip(selected = feedback == "after", onClick = { learning.vote(photo, true) }, label = { Text(stringResource(R.string.prefer_after)) })
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
                 if (photo.state == "Removing") {
@@ -537,7 +549,7 @@ private fun StyleOptions(style: String, strength: Int, onStyle: (String) -> Unit
 }
 
 @Composable
-private fun SettingsDialog(prefs: Preferences, gemma: GemmaStatus, onChange: (Preferences) -> Unit, onDismiss: () -> Unit,
+private fun SettingsDialog(prefs: Preferences, gemma: GemmaStatus, learning: LocalLearning, onChange: (Preferences) -> Unit, onDismiss: () -> Unit,
                            onNotifications: () -> Unit, onGemmaInstall: () -> Unit, onGemmaRemove: () -> Unit, onGemmaCancel: () -> Unit, onGemmaDownload: () -> Unit) {
     var style by remember { mutableStateOf(prefs.style) }
     var strength by remember { mutableIntStateOf(prefs.strength) }
@@ -554,6 +566,8 @@ private fun SettingsDialog(prefs: Preferences, gemma: GemmaStatus, onChange: (Pr
                     Text(stringResource(R.string.keep_gps))
                 }
                 TextButton(onClick = onNotifications) { Text(stringResource(R.string.enable_notifications)) }
+                Text(stringResource(R.string.learning_settings), style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { learning.reset() }) { Text(stringResource(R.string.reset_learning)) }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Text(stringResource(R.string.gemma_title), fontWeight = FontWeight.SemiBold)
                 Text(stringResource(R.string.gemma_info), style = MaterialTheme.typography.bodySmall)

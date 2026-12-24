@@ -84,4 +84,11 @@
     <string name="gemma_download">Скачать общую Gemma (2,59 ГБ)</string>
     <string name="gemma_download_info">Только Wi-Fi. Модель сохраняется в Documents/Shared для других приложений.</string>
     <string name="gemma_download_progress">Загрузка или проверка Gemma: %1$d%%</string>
+    <string name="learning_question">Что вам нравится больше?</string>
+    <string name="learning_hint">Ваш выбор влияет на силу обработки будущих фото с похожей яркостью и стилем. Данные остаются на телефоне.</string>
+    <string name="prefer_before">До лучше</string>
+    <string name="prefer_after">После лучше</string>
+    <string name="learning_settings">Обучение использует ваш выбор для более мягкой обработки будущих фото. Gemma не переобучается.</string>
+    <string name="reset_learning">Сбросить предпочтения</string>
+    <string name="effective_strength">Применённая интенсивность: %1$d%%</string>
 </resources>

@@ -84,4 +84,11 @@
     <string name="gemma_download">Download shared Gemma (2.59 GB)</string>
     <string name="gemma_download_info">Uses Wi-Fi only. Saves to Documents/Shared for your other apps.</string>
     <string name="gemma_download_progress">Downloading or verifying Gemma: %1$d%%</string>
+    <string name="learning_question">Which do you prefer?</string>
+    <string name="learning_hint">Your choice adjusts the strength for future photos of similar brightness and style. It stays on this phone.</string>
+    <string name="prefer_before">Prefer before</string>
+    <string name="prefer_after">Prefer after</string>
+    <string name="learning_settings">Learning uses your choices to make future corrections gentler. Gemma is not retrained.</string>
+    <string name="reset_learning">Reset learned preferences</string>
+    <string name="effective_strength">Applied strength: %1$d%%</string>
 </resources>
