@@ -57,17 +57,25 @@ fun toneFor(stats: ImageStats, style: Style): Tone {
     }
 }
 
-fun correctedPixel(pixel: Int, tone: Tone): Int {
-    val r = (pixel ushr 16 and 255) / 255.0
-    val g = (pixel ushr 8 and 255) / 255.0
-    val b = (pixel and 255) / 255.0
+fun correctedPixel(pixel: Int, tone: Tone, x: Int = 0, y: Int = 0): Int {
+    fun toLinear(c: Double): Double = if (c <= 0.04045) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
+    fun toSrgb(c: Double): Double = if (c <= 0.0031308) c * 12.92 else 1.055 * c.pow(1.0 / 2.4) - 0.055
+    val exposure = 2.0.pow(tone.lift * 2.0)
+    val r = toLinear((pixel ushr 16 and 255) / 255.0) * exposure * (1.0 + tone.warmth)
+    val g = toLinear((pixel ushr 8 and 255) / 255.0) * exposure
+    val b = toLinear((pixel and 255) / 255.0) * exposure * (1.0 - tone.warmth)
     val l = 0.2126 * r + 0.7152 * g + 0.0722 * b
-    val target = (l + tone.lift * 4.0 * l * (1.0 - l) +
-        (tone.contrast - 1.0) * (l - 0.5) * 4.0 * l * (1.0 - l)).coerceIn(0.0, 1.0)
-    val effectiveSaturation = if (tone.mono) 0.0 else tone.saturation
-    fun channel(c: Double, warmth: Double): Int = ((target + (c - l) * effectiveSaturation +
-        warmth * 4.0 * l * (1.0 - l)).coerceIn(0.0, 1.0) * 255.0).roundToInt()
-    return (0xff shl 24) or (channel(r, tone.warmth) shl 16) or (channel(g, 0.0) shl 8) or channel(b, -tone.warmth)
+    val target = (l + (tone.contrast - 1.0) * (l - 0.18) * 4.0 * l * (1.0 - l)).coerceIn(0.0, 1.0)
+    val saturation = if (tone.mono) 0.0 else tone.saturation
+    // Deterministic, zero-centered spatial dither. Preserve true black and white.
+    val noise = (((x * 73 + y * 151) and 255) / 255.0 - 0.5) / 255.0
+    fun channel(c: Double, original: Int): Int {
+        val linear = (target + (c - l) * saturation).coerceIn(0.0, 1.0)
+        val encoded = toSrgb(linear).coerceIn(0.0, 1.0)
+        val value = ((encoded + if (linear > 0.0 && linear < 1.0) noise else 0.0).coerceIn(0.0, 1.0) * 255.0).roundToInt()
+        return value.coerceIn(if (original > 0) 1 else 0, if (original < 255) 254 else 255)
+    }
+    return (0xff shl 24) or (channel(r, pixel ushr 16 and 255) shl 16) or (channel(g, pixel ushr 8 and 255) shl 8) or channel(b, pixel and 255)
 }
 
 fun targetDimensions(width: Int, height: Int, maxEdge: Int, maxPixels: Long = Long.MAX_VALUE): Pair<Int, Int> {
@@ -123,7 +131,7 @@ class ImageProcessor {
                 for (y in 0 until bitmap.height) {
                     if (y % progressStep == 0) checkpoint(30 + 45 * y / bitmap.height)
                     bitmap.getPixels(row, 0, bitmap.width, 0, y, bitmap.width, 1)
-                    for (x in row.indices) row[x] = correctedPixel(row[x], tone)
+                    for (x in row.indices) row[x] = correctedPixel(row[x], tone, x, y)
                     bitmap.setPixels(row, 0, bitmap.width, 0, y, bitmap.width, 1)
                 }
             }

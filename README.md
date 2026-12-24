@@ -39,7 +39,7 @@ The release APK remains signed by the machine's debug key, as in the existing pr
 - JPEG/HEIF support depends on platform decoders; the HEIF path, camera EXIF orientation and high-resolution behavior need testing using real Sony files. No representative Sony fixture was available.
 - Android share providers sometimes grant only transient file access. The journal resumes available URI grants after reopening, and complete staged private copies can be recovered. If a source grant expires before copying finishes, the import is reported as failed and that source must be selected again.
 - Privacy is designed into pixel re-encoding; metadata and crash-window behavior need validation on device. This preview is not yet a production backup or sensitive-photo workflow.
-- Stage A is incomplete: full-resolution tiled processing, linear-light exposure and white balance, dithering, scene safeguards, the requested complete analysis, exact collision-safe output naming, all interruption and share tests, and physical-device performance measurements are not implemented or verified. The existing output is downscaled.
+- Stage A is incomplete: full-resolution tiled processing, automatic white balance, scene safeguards, the requested complete analysis, exact collision-safe output naming, all interruption and share tests, and physical-device performance measurements are not implemented or verified. The existing output is downscaled.
 - Notification actions and the Android 15 service type need device testing, including foreground start restrictions and timeout recovery.
 - The optional Gemma screen is an experimental earlier feature, not the requested automatic naming and tagging pipeline in stage B.
 

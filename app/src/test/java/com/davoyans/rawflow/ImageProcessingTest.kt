@@ -38,6 +38,16 @@ class ImageProcessingTest {
         assertEquals(Tone(0.0, 1.0, 1.0), toneFor(ImageStats(125.0, 40, 220, 0.0, 0.0), Style.Natural))
     }
 
+    @Test fun neutralGrayRemainsNeutralDuringLinearLightAdjustment() {
+        val tone = toneFor(ImageStats(55.0, 10, 180, 0.0, 0.0), Style.Natural)
+        for (gray in 1..254) {
+            val pixel = (0xff shl 24) or (gray shl 16) or (gray shl 8) or gray
+            val result = correctedPixel(pixel, tone, gray, gray / 2)
+            assertEquals(result ushr 16 and 255, result ushr 8 and 255)
+            assertEquals(result ushr 8 and 255, result and 255)
+        }
+    }
+
     @Test fun monochromeKeepsChannelsEqual() {
         val tone = toneFor(ImageStats(115.0, 12, 220, 0.0, 0.0), Style.Mono)
         val color = correctedPixel(0xffdd4820.toInt(), tone)
