@@ -176,4 +176,18 @@
         <item quantity="one">%d face</item>
         <item quantity="other">%d faces</item>
     </plurals>
+    <string name="style_animal">Animals</string>
+    <string name="group_animal">Animal</string>
+    <string name="tool_animal_fur">Clear fur</string>
+    <string name="tool_animal_light">Animal light</string>
+    <string name="tool_animal_color">Fur color</string>
+    <string name="tool_animal_eyes">Animal eyes</string>
+    <string name="animal_cat">cat</string>
+    <string name="animal_dog">dog</string>
+    <string name="animal_bird">bird</string>
+    <string name="animal_horse">horse</string>
+    <string name="animal_other">animal</string>
+    <string name="found_animals">animals: %1$d</string>
+    <string name="found_animal_face">animal face found</string>
+    <string name="no_animal_hint">No animal was found in this photo. Use Light, Color and Detail.</string>
 </resources>

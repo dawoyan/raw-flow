@@ -176,4 +176,18 @@
         <item quantity="one">%d դեմք</item>
         <item quantity="other">%d դեմք</item>
     </plurals>
+    <string name="style_animal">Կենդանիներ</string>
+    <string name="group_animal">Կենդանի</string>
+    <string name="tool_animal_fur">Հստակ մորթի</string>
+    <string name="tool_animal_light">Կենդանու լույս</string>
+    <string name="tool_animal_color">Մորթու գույն</string>
+    <string name="tool_animal_eyes">Կենդանու աչքեր</string>
+    <string name="animal_cat">կատու</string>
+    <string name="animal_dog">շուն</string>
+    <string name="animal_bird">թռչուն</string>
+    <string name="animal_horse">ձի</string>
+    <string name="animal_other">կենդանի</string>
+    <string name="found_animals">կենդանիներ՝ %1$d</string>
+    <string name="found_animal_face">կենդանու դեմքը գտնված է</string>
+    <string name="no_animal_hint">Այս լուսանկարում կենդանի չի գտնվել։ Օգտագործեք «Լույս», «Գույն» և «Մանրամասներ» բաժինները։</string>
 </resources>

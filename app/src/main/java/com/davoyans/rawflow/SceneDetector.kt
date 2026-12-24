@@ -3,6 +3,7 @@ package com.davoyans.rawflow
 import android.graphics.Bitmap
 import android.graphics.PointF
 import android.graphics.Rect
+import android.graphics.RectF
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.Face
@@ -23,8 +24,8 @@ private const val MAX_FACES = 8
 private const val DETECT_SECONDS = 20L
 
 /**
- * Finds the people in a photo with bundled on-device models: every face, the outline of its eyes and lips,
- * and which pixels belong to a person. Blocking; call from a background thread.
+ * Finds the people and animals in a photo with bundled on-device models: every face, the outline of its eyes and lips,
+ * which pixels belong to a person, and where the animals and their faces are. Blocking; call from a background thread.
  */
 fun analyzePhoto(photo: Bitmap): PhotoLayers {
     val (w, h) = targetDimensions(photo.width, photo.height, MAP_EDGE)
@@ -36,7 +37,9 @@ fun analyzePhoto(photo: Bitmap): PhotoLayers {
         val faces = try { findFaces(small, boxes) } catch (e: Exception) { failed("Face detection", e); emptyList() }
         // Without a face the whole picture is the scene. The person model is unreliable on landscapes and animals.
         val person = if (faces.isEmpty()) null else try { findPeople(small, boxes) } catch (e: Exception) { failed("Person outline", e); null }
-        return PhotoLayers(pixels, w, h, faces, person)
+        val people = boxes.map { RectF(it.left / w.toFloat(), it.top / h.toFloat(), it.right / w.toFloat(), it.bottom / h.toFloat()) }
+        val animals = try { AnimalFinder.find(photo, people) } catch (e: Exception) { failed("Animal detection", e); emptyList() }
+        return PhotoLayers(pixels, w, h, faces, person, animals)
     } finally { if (small !== photo) small.recycle() }
 }
 
@@ -56,6 +59,8 @@ private fun findFaces(image: Bitmap, boxes: MutableList<Rect>): List<FaceShape> 
     try {
         val found = Tasks.await(finder.process(InputImage.fromBitmap(image, 0)), DETECT_SECONDS, TimeUnit.SECONDS)
             .sortedByDescending { it.boundingBox.width() }.take(MAX_FACES)
+            // A cat or dog is sometimes taken for a person; it must not get smooth skin.
+            .filterNot { face -> try { AnimalFinder.isAnimal(image, face.boundingBox) } catch (e: Exception) { failed("Animal check", e); false } }
         return found.map { face ->
             val box = face.boundingBox
             boxes += Rect(box)

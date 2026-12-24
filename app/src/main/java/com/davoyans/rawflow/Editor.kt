@@ -46,9 +46,10 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.max
 import kotlin.math.roundToInt
 
-internal val LOOKS = listOf(Style.Auto, Style.PortraitNature, Style.Portrait, Style.Nature, Style.Bright, Style.Vivid, Style.Natural, Style.Mono)
+internal val LOOKS = listOf(Style.Auto, Style.PortraitNature, Style.Portrait, Style.Nature, Style.Animal, Style.Bright, Style.Vivid, Style.Natural, Style.Mono)
 private const val PREVIEW_EDGE = 1280
 
 private fun groupLabel(group: ToolGroup) = when (group) {
@@ -56,6 +57,7 @@ private fun groupLabel(group: ToolGroup) = when (group) {
     ToolGroup.Color -> R.string.group_color
     ToolGroup.Detail -> R.string.group_detail
     ToolGroup.Face -> R.string.group_face
+    ToolGroup.Animal -> R.string.group_animal
     ToolGroup.Background -> R.string.group_background
 }
 
@@ -79,6 +81,10 @@ private fun toolLabel(tool: Tool) = when (tool) {
     Tool.SkinTone -> R.string.tool_skin_tone
     Tool.Eyes -> R.string.tool_eyes
     Tool.Lips -> R.string.tool_lips
+    Tool.AnimalFur -> R.string.tool_animal_fur
+    Tool.AnimalLight -> R.string.tool_animal_light
+    Tool.AnimalColor -> R.string.tool_animal_color
+    Tool.AnimalEyes -> R.string.tool_animal_eyes
     Tool.BackVibrance -> R.string.tool_back_vibrance
     Tool.BackSaturation -> R.string.tool_back_saturation
     Tool.BackLight -> R.string.tool_back_light
@@ -105,16 +111,18 @@ private fun openWorkbench(photo: Photo): Workbench {
 private fun between(a: Edits, b: Edits, t: Float): Edits =
     if (t >= 1f) b else Tool.entries.fold(Edits()) { e, tool -> e.with(tool, (a[tool] + (b[tool] - a[tool]) * t).roundToInt()) }
 
-/** Colours the areas the detector found: skin pink, eyes blue, lips red, background green. */
+/** Colours the areas the detector found: skin pink, eyes blue, lips red, animals orange, background green. */
 private fun areaPicture(layers: PhotoLayers): ImageBitmap {
     val out = IntArray(layers.w * layers.h) { i ->
-        val eye = layers.eyes?.get(i) ?: 0f; val lip = layers.lips?.get(i) ?: 0f
+        val eye = max(layers.eyes?.get(i) ?: 0f, layers.animalEyes?.get(i) ?: 0f); val lip = layers.lips?.get(i) ?: 0f
+        val animal = layers.animal?.get(i) ?: 0f
         val skin = layers.skin?.get(i) ?: 0f; val back = layers.background?.get(i) ?: 1f
         fun tint(rgb: Int, amount: Float) = ((amount * 150).roundToInt().coerceIn(0, 255) shl 24) or rgb
         when {
             eye > 0.3f -> tint(0x25B7FF, eye)
             lip > 0.3f -> tint(0xE0203C, lip)
             skin > 0.15f -> tint(0xFF6FA8, skin)
+            animal > 0.3f -> tint(0xFF9F0A, animal)
             else -> tint(0x35C759, back * 0.75f)
         }
     }
@@ -123,10 +131,24 @@ private fun areaPicture(layers: PhotoLayers): ImageBitmap {
 
 @Composable
 private fun sceneText(scene: SceneInfo): String {
+    val animals = when {
+        scene.animals == 0 -> ""
+        scene.animals > 1 -> stringResource(R.string.found_animals, scene.animals)
+        else -> stringResource(animalLabel(AnimalKind.entries.getOrElse(scene.animalKind) { AnimalKind.Other }))
+    } + if (scene.animalFaces > 0) " · " + stringResource(R.string.found_animal_face) else ""
+    if (scene.faces == 0 && scene.animals > 0) return animals + " · " + stringResource(R.string.found_background, scene.backgroundShare)
     if (scene.faces == 0) return stringResource(if (scene.natureShare >= 20) R.string.found_nature else R.string.found_no_faces)
     val faces = pluralStringResource(R.plurals.found_faces, scene.faces, scene.faces)
     val dark = if (scene.faceLuma < 95) " · " + stringResource(R.string.found_dark_face) else ""
-    return faces + dark + " · " + stringResource(R.string.found_background, scene.backgroundShare)
+    return faces + dark + (if (animals.isEmpty()) "" else " · $animals") + " · " + stringResource(R.string.found_background, scene.backgroundShare)
+}
+
+private fun animalLabel(kind: AnimalKind) = when (kind) {
+    AnimalKind.Cat -> R.string.animal_cat
+    AnimalKind.Dog -> R.string.animal_dog
+    AnimalKind.Bird -> R.string.animal_bird
+    AnimalKind.Horse -> R.string.animal_horse
+    AnimalKind.Other -> R.string.animal_other
 }
 
 private fun signed(value: Int) = if (value > 0) "+$value" else value.toString()
@@ -193,7 +215,7 @@ internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: Str
             previous != null -> previous.edits
             else -> autoEdits(look, b.layers.scene)
         }
-        group = if (b.layers.scene.faces > 0) ToolGroup.Face else ToolGroup.Light
+        group = if (b.layers.scene.faces > 0) ToolGroup.Face else if (b.layers.scene.animals > 0) ToolGroup.Animal else ToolGroup.Light
         var slow = false
         snapshotFlow { edits }.conflate().collect { current ->
             saved = current.encode().ifEmpty { NO_EDITS }; savedLook = look.name
@@ -247,8 +269,8 @@ internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: Str
                 }
                 key(group) {
                     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        val usable = group != ToolGroup.Face || b.layers.scene.faces > 0
-                        if (!usable) Text(stringResource(R.string.no_face_hint), style = MaterialTheme.typography.bodyMedium)
+                        val usable = when (group) { ToolGroup.Face -> b.layers.scene.faces > 0; ToolGroup.Animal -> b.layers.scene.animals > 0; else -> true }
+                        if (!usable) Text(stringResource(if (group == ToolGroup.Face) R.string.no_face_hint else R.string.no_animal_hint), style = MaterialTheme.typography.bodyMedium)
                         else {
                             if (group == ToolGroup.Background && b.layers.background == null) Text(stringResource(R.string.whole_picture_hint), style = MaterialTheme.typography.bodySmall)
                             Tool.entries.filter { it.group == group }.forEach { tool ->

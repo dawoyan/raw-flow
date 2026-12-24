@@ -41,3 +41,9 @@ Instrumented tests:
 - [ ] "AI areas" lines up with skin, eyes, lips and background for one face, a group, a profile and a small distant face.
 - [ ] Sliders follow the finger; the saved photo matches the preview; Undo, rotation and reopening keep the slider positions.
 - [ ] Upgrade over 0.2.18 keeps the library (database version 4 to 5).
+
+## 0.4.0 additions still to check on a phone
+
+- [ ] Real cats, dogs and birds: the animal is recognized, "AI areas" covers it in orange, and the eyes are roughly right.
+- [ ] A person holding a pet: the person keeps smooth skin, the pet gets clear fur, and neither is taken for the other.
+- [ ] A black animal stays black; a photo without animals shows the hint on the Animal tab.

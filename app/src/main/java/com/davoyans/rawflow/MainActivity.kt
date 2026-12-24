@@ -277,6 +277,7 @@ internal fun styleLabel(value: String): Int = when (value) {
     "Auto" -> R.string.style_auto
     "PortraitNature" -> R.string.style_portrait_nature
     "Nature" -> R.string.style_nature
+    "Animal" -> R.string.style_animal
     else -> R.string.natural
 }
 

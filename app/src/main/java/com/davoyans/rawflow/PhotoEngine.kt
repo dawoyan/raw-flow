@@ -6,6 +6,12 @@ import kotlin.math.*
 /** Outlines from the face detector: x0,y0,x1,y1... as fractions of the picture. */
 class FaceShape(val oval: FloatArray, val eyes: List<FloatArray>, val mouth: FloatArray, val lips: List<FloatArray>, val brows: List<FloatArray> = emptyList())
 
+/**
+ * An animal: body and head as left, top, right, bottom, each eye as x, y, radius; all fractions of the picture, the radius
+ * of its width. The head is null when no face was recognised clearly.
+ */
+class AnimalShape(val kind: AnimalKind, val body: FloatArray, val head: FloatArray?, val eyes: List<FloatArray>)
+
 /** Longest side of the maps. Masks and smooth layers do not need more, whatever the export size. */
 const val MAP_EDGE = 800
 
@@ -93,7 +99,9 @@ private fun grown(points: FloatArray, sx: Float, sy: Float): FloatArray {
  * Everything the sliders need to know about one photo: where the faces, skin, eyes, lips and background are,
  * plus the smooth layers for skin, clarity and background blur. Independent of the slider positions.
  */
-class PhotoLayers(private val pixels: IntArray, val w: Int, val h: Int, faces: List<FaceShape>, personMask: FloatArray?) {
+class PhotoLayers(private val pixels: IntArray, val w: Int, val h: Int, faces: List<FaceShape>, personMask: FloatArray?,
+                  animals: List<AnimalShape> = emptyList()) {
+    val animal: FloatArray?; val animalEyes: FloatArray?
     val face: FloatArray?; val skin: FloatArray?; val eyes: FloatArray?; val lips: FloatArray?
     val background: FloatArray?
     val base: FloatArray
@@ -172,6 +180,39 @@ class PhotoLayers(private val pixels: IntArray, val w: Int, val h: Int, faces: L
             faces.forEach { f -> fillPolygon(grown(f.oval, 1.6f, 1.6f), w, h, person) }
             person = softBlur(person, w, h, max(2, edge / 60))
         }
+        var animalLuma = 0
+        if (animals.isNotEmpty()) {
+            val soft = FloatArray(size); val eye = FloatArray(size)
+            for (a in animals) {
+                val (left, top, right, bottom) = a.body
+                val open = 0.02f
+                for (y in 0 until h) for (x in 0 until w) {
+                    val fx = (x + 0.5f) / w; val fy = (y + 0.5f) / h
+                    if (fx < left || fx > right || fy < top || fy > bottom) continue
+                    // Fades out towards the edges of the box, except where the animal is cut off by the picture.
+                    var u = (fx - (left + right) / 2) / (right - left) * 2; var v = (fy - (top + bottom) / 2) / (bottom - top) * 2
+                    if (u < 0 && left < open || u > 0 && right > 1 - open) u = 0f
+                    if (v < 0 && top < open || v > 0 && bottom > 1 - open) v = 0f
+                    val m = min(1f, (1 - max(abs(u), abs(v))) / 0.18f) * min(1f, max(0f, 1.32f - sqrt(u * u + v * v)) / 0.25f)
+                    soft[y * w + x] = max(soft[y * w + x], m)
+                }
+                for (e in a.eyes) for (y in max(0, ((e[1] * h) - e[2] * w).toInt())..min(h - 1, ((e[1] * h) + e[2] * w).toInt()))
+                    for (x in max(0, ((e[0] - e[2]) * w).toInt())..min(w - 1, ((e[0] + e[2]) * w).toInt())) {
+                        val dx = x + 0.5f - e[0] * w; val dy = y + 0.5f - e[1] * h
+                        eye[y * w + x] = max(eye[y * w + x], 1 - (dx * dx + dy * dy) / (e[2] * w * e[2] * w))
+                    }
+            }
+            // Follows the outline where there is one, and never covers people.
+            val fitted = guidedFilter(luma, soft, w, h, max(2, edge / 50), 0.004f)
+            val p = person
+            animal = FloatArray(size) { (min(soft[it] * 1.5f, fitted[it].coerceIn(0f, 1f))) * (1f - (p?.get(it) ?: 0f)) }
+            animalEyes = FloatArray(size) { eye[it] * (1f - (p?.get(it) ?: 0f)) }
+            var sum = 0.0; var total = 0.0
+            for (i in 0 until size) { sum += luma[i] * animal[i]; total += animal[i] }
+            animalLuma = if (total > 0) (sum / total * 255).roundToInt() else 0
+            val both = FloatArray(size) { max(animal[it], p?.get(it) ?: 0f) }
+            person = both
+        } else { animal = null; animalEyes = null }
         background = person?.let { p ->
             val refined = guidedFilter(luma, p, w, h, max(2, edge / 90), 0.001f)
             FloatArray(size) { 1f - step(0.15f, 0.85f, refined[it]) }
@@ -190,7 +231,8 @@ class PhotoLayers(private val pixels: IntArray, val w: Int, val h: Int, faces: L
         val stats = analyzeHistogram(histogram)
         scene = SceneInfo(faces.size, if (sampled > 0) (faceSum / sampled * 255).roundToInt() else 0, stats.mean.roundToInt(), stats.low, stats.high,
             (back * 100 / size).roundToInt(), (nature * 100L / size).toInt(), (stats.clippedHighlights * 100).roundToInt(), (facePixels * 100L / size).toInt(),
-            (stats.clippedShadows * 100).roundToInt())
+            (stats.clippedShadows * 100).roundToInt(),
+            animals.size, animals.count { it.head != null }, animals.firstOrNull()?.kind?.ordinal ?: 0, animalLuma)
     }
 
     private fun channel(i: Int, shift: Int) = (pixels[i] ushr shift and 255) / 255f
@@ -221,10 +263,13 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
     private val sharpness = v(Tool.Sharpness); private val clarity = v(Tool.Clarity); private val noise = v(Tool.Noise); private val vignette = v(Tool.Vignette)
     private val faceLight = v(Tool.FaceLight); private val skinSmooth = v(Tool.SkinSmooth); private val skinTone = v(Tool.SkinTone)
     private val eyePower = v(Tool.Eyes); private val lipPower = v(Tool.Lips)
+    private val fur = v(Tool.AnimalFur); private val animalLight = v(Tool.AnimalLight); private val animalColor = v(Tool.AnimalColor)
+    private val animalEyes = v(Tool.AnimalEyes)
+    private val usesAnimal = layers.animal != null && (fur != 0f || animalLight != 0f || animalColor != 0f)
     private val backVibrance = v(Tool.BackVibrance); private val backSaturation = v(Tool.BackSaturation); private val backLight = v(Tool.BackLight)
     private val backClarity = v(Tool.BackClarity); private val backSharpness = v(Tool.BackSharpness); private val backBlur = v(Tool.BackBlur)
     private val usesGain = exposure != 0f || highlights != 0f || shadows != 0f || warmth != 0f || tint != 0f || vignette != 0f ||
-        faceLight != 0f || eyePower != 0f || backLight != 0f
+        faceLight != 0f || eyePower != 0f || backLight != 0f || animalLight != 0f || animalEyes != 0f
     private val identity = edits.isZero
 
     // Position of every output column inside the maps.
@@ -282,7 +327,7 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
             return a + (b - a) * fy
         }
         // Brightness of this row blurred over a couple of pixels: the difference is the fine detail to sharpen.
-        val needsDetail = sharpness > 0f || backSharpness > 0f || eyePower > 0f
+        val needsDetail = sharpness > 0f || backSharpness > 0f || eyePower > 0f || fur > 0f || animalEyes > 0f
         val softRow = if (needsDetail) FloatArray(width) else null
         if (softRow != null) {
             val column = FloatArray(width)
@@ -302,6 +347,8 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
             val eye = if (eyePower > 0f && layers.eyes != null) at(layers.eyes, x) else 0f
             val lip = if (lipPower > 0f && layers.lips != null) at(layers.lips, x) else 0f
             val back = layers.background?.let { at(it, x) } ?: 1f
+            val animal = if (usesAnimal && layers.animal != null) at(layers.animal, x) else 0f
+            val animalEye = if (animalEyes > 0f && layers.animalEyes != null) at(layers.animalEyes, x) else 0f
 
             // 1. Texture: noise, skin, background blur.
             if (noise > 0f) {
@@ -325,6 +372,8 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
                 val base = at(layers.base, x)
                 var ev = exposure + shadows * 1.4f * (1f - step(0.08f, 0.55f, base)) + highlights * 1.1f * step(0.45f, 0.95f, base)
                 ev += faceLight * 1.9f * face + backLight * 1.4f * back + eyePower * 0.55f * eye
+                // Lifts the fur, not true black, so a black animal does not turn grey.
+                ev += animalLight * 1.3f * animal * (if (animalLight > 0f) step(0f, 0.06f, base) * (1f - step(0.45f, 0.95f, base)) else 1f) + animalEyes * 0.6f * animalEye
                 if (vignette != 0f) { val cx = (x + 0.5f) / width * 2 - 1; ev += vignette * 1.6f * step(0.35f, 1.7f, cx * cx + cy * cy) }
                 r = toLinear(r) * (1f + 0.28f * warmth) * (1f + 0.08f * tint)
                 g = toLinear(g) * (1f - 0.16f * tint)
@@ -348,10 +397,10 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
             if (contrast != 0f) l += contrast * 1.7f * (l - 0.5f) * l * (1f - l) * (1f - 0.35f * skin)
             if (whites != 0f) l += whites * 0.28f * l * l * l
             if (blacks != 0f) { val d = 1f - l; l += blacks * 0.22f * d * d * d * min(1f, l * 12f + if (blacks > 0f) 0.4f else 0f) }
-            val local = clarity * (1f - 0.75f * skin) + backClarity * back
+            val local = clarity * (1f - 0.75f * skin) + backClarity * back + fur * 0.7f * animal + animalEyes * 0.3f * animalEye
             if (local != 0f) l += local * 0.75f * (l0 - at(layers.base, x)) * 4f * (l * (1f - l)).coerceIn(0f, 0.25f)
             if (softRow != null) {
-                val sharp = sharpness * (1f - 0.9f * skin) + backSharpness * back * (1f - backBlur) + eyePower * 0.8f * eye
+                val sharp = sharpness * (1f - 0.9f * skin) + backSharpness * back * (1f - backBlur) + eyePower * 0.8f * eye + fur * 1.1f * animal + animalEyes * 0.5f * animalEye
                 val d = l0 - softRow[x]
                 // Ignore differences the size of sensor noise and stop short of halos.
                 l += (sharp * 2.2f * d * step(0.002f, 0.014f, abs(d))).coerceIn(-0.14f, 0.14f)
@@ -363,7 +412,7 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
             val current = if (hi > 0.001f) (hi - lo) / hi else 0f
             val room = (1f - current) * (1f - current * 0.5f)
             var sat = 1f + saturation + backSaturation * back
-            val vib = vibrance * (1f - 0.7f * skin) + backVibrance * back
+            val vib = vibrance * (1f - 0.7f * skin) + backVibrance * back + animalColor * 0.6f * animal + animalEyes * 0.6f * animalEye
             if (vib != 0f) {
                 // Greens, blues and sunset tones get the full push; near-greys stay grey so nothing turns muddy.
                 val coloured = step(0.02f, 0.12f, current)

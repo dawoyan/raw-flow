@@ -178,4 +178,18 @@
         <item quantity="many">%d лиц</item>
         <item quantity="other">%d лица</item>
     </plurals>
+    <string name="style_animal">Животные</string>
+    <string name="group_animal">Животное</string>
+    <string name="tool_animal_fur">Чёткая шерсть</string>
+    <string name="tool_animal_light">Свет на животном</string>
+    <string name="tool_animal_color">Цвет шерсти</string>
+    <string name="tool_animal_eyes">Глаза животного</string>
+    <string name="animal_cat">кошка</string>
+    <string name="animal_dog">собака</string>
+    <string name="animal_bird">птица</string>
+    <string name="animal_horse">лошадь</string>
+    <string name="animal_other">животное</string>
+    <string name="found_animals">животных: %1$d</string>
+    <string name="found_animal_face">морда найдена</string>
+    <string name="no_animal_hint">На этом фото животное не найдено. Используйте «Свет», «Цвет» и «Детали».</string>
 </resources>

@@ -4,7 +4,7 @@ import kotlin.math.ceil
 import kotlin.math.log2
 import kotlin.math.roundToInt
 
-enum class Style { Natural, Bright, Vivid, Portrait, Mono, Original, Auto, PortraitNature, Nature;
+enum class Style { Natural, Bright, Vivid, Portrait, Mono, Original, Auto, PortraitNature, Nature, Animal;
     companion object {
         fun from(value: String) = entries.firstOrNull { it.name == value } ?: Natural
     }
@@ -34,7 +34,10 @@ fun analyzeHistogram(histogram: IntArray): ImageStats {
     )
 }
 
-enum class ToolGroup { Light, Color, Detail, Face, Background }
+enum class ToolGroup { Light, Color, Detail, Face, Animal, Background }
+
+/** Stored by position; add new kinds at the end. */
+enum class AnimalKind { Other, Cat, Dog, Bird, Horse }
 
 /** Every manual control. Zero always means "leave this alone". Names are stored; do not rename. */
 enum class Tool(val group: ToolGroup, val min: Int = -100) {
@@ -43,6 +46,7 @@ enum class Tool(val group: ToolGroup, val min: Int = -100) {
     Warmth(ToolGroup.Color), Tint(ToolGroup.Color), Vibrance(ToolGroup.Color), Saturation(ToolGroup.Color),
     Sharpness(ToolGroup.Detail, 0), Clarity(ToolGroup.Detail), Noise(ToolGroup.Detail, 0), Vignette(ToolGroup.Detail),
     FaceLight(ToolGroup.Face), SkinSmooth(ToolGroup.Face, 0), SkinTone(ToolGroup.Face, 0), Eyes(ToolGroup.Face, 0), Lips(ToolGroup.Face, 0),
+    AnimalFur(ToolGroup.Animal, 0), AnimalLight(ToolGroup.Animal), AnimalColor(ToolGroup.Animal), AnimalEyes(ToolGroup.Animal, 0),
     BackVibrance(ToolGroup.Background), BackSaturation(ToolGroup.Background), BackLight(ToolGroup.Background),
     BackClarity(ToolGroup.Background), BackSharpness(ToolGroup.Background, 0), BackBlur(ToolGroup.Background, 0);
 }
@@ -76,13 +80,18 @@ const val NO_EDITS = "none"
 /** What the app measured in the photo. Luma values are 0..255. */
 data class SceneInfo(
     val faces: Int = 0, val faceLuma: Int = 0, val mean: Int = 0, val low: Int = 0, val high: Int = 0,
-    val backgroundShare: Int = 100, val natureShare: Int = 0, val clipped: Int = 0, val faceShare: Int = 0, val crushed: Int = 0
+    val backgroundShare: Int = 100, val natureShare: Int = 0, val clipped: Int = 0, val faceShare: Int = 0, val crushed: Int = 0,
+    val animals: Int = 0, val animalFaces: Int = 0, val animalKind: Int = 0, val animalLuma: Int = 0
 ) {
-    fun encode() = listOf(faces, faceLuma, mean, low, high, backgroundShare, natureShare, clipped, faceShare, crushed).joinToString(",")
+    fun encode() = listOf(faces, faceLuma, mean, low, high, backgroundShare, natureShare, clipped, faceShare, crushed,
+        animals, animalFaces, animalKind, animalLuma).joinToString(",")
     companion object {
         fun decode(text: String): SceneInfo? {
             val v = text.split(",").mapNotNull { it.toIntOrNull() }
-            return if (v.size == 10) SceneInfo(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9]) else null
+            // Photos processed before 0.4.0 have no animal values.
+            if (v.size != 10 && v.size != 14) return null
+            val old = SceneInfo(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9])
+            return if (v.size == 10) old else old.copy(animals = v[10], animalFaces = v[11], animalKind = v[12], animalLuma = v[13])
         }
     }
 }
@@ -92,6 +101,7 @@ fun resolveStyle(style: Style, scene: SceneInfo): Style = when {
     style != Style.Auto -> style
     scene.faces > 0 && scene.backgroundShare >= 35 -> Style.PortraitNature
     scene.faces > 0 -> Style.Portrait
+    scene.animals > 0 -> Style.Animal
     scene.natureShare >= 20 -> Style.Nature
     else -> Style.Bright
 }
@@ -119,11 +129,16 @@ fun autoEdits(requested: Style, scene: SceneInfo): Edits {
     val faceLight = if (scene.faces == 0) 0 else (12 + backlit + underexposed).roundToInt().coerceIn(12, 60)
     fun Edits.face() = if (scene.faces == 0) this else
         with(Tool.FaceLight, faceLight).with(Tool.SkinSmooth, 55).with(Tool.SkinTone, 35).with(Tool.Eyes, 50).with(Tool.Lips, 20)
+    // Dark fur opens up a little; a black animal stays black. Fur is made clearer, never smoothed like skin.
+    val animalLight = ((85 - scene.animalLuma * Math.pow(2.0, exposure / 2.2)) * 0.55).roundToInt().coerceIn(0, 32)
+    fun Edits.animal() = if (scene.animals == 0) this else
+        with(Tool.AnimalFur, 45).with(Tool.AnimalLight, animalLight).with(Tool.AnimalColor, 25).with(Tool.AnimalEyes, if (scene.animalFaces > 0) 45 else 0)
     fun Edits.nature() = with(Tool.BackVibrance, 55).with(Tool.BackSaturation, 12).with(Tool.BackClarity, 35).with(Tool.BackSharpness, 50)
     return when (style) {
-        Style.PortraitNature -> base.face().nature()
-        Style.Portrait -> base.with(Tool.Contrast, contrast / 2).with(Tool.Warmth, 6).with(Tool.Vibrance, 8).face().with(Tool.BackBlur, 30)
-        Style.Nature -> base.nature().with(Tool.Contrast, contrast + 8)
+        Style.PortraitNature -> base.face().animal().nature()
+        Style.Animal -> base.with(Tool.Contrast, contrast / 2).animal().nature()
+        Style.Portrait -> base.with(Tool.Contrast, contrast / 2).with(Tool.Warmth, 6).with(Tool.Vibrance, 8).face().animal().with(Tool.BackBlur, 30)
+        Style.Nature -> base.animal().nature().with(Tool.Contrast, contrast + 8)
         Style.Bright -> base.with(Tool.Vibrance, 18).with(Tool.Sharpness, 20)
         Style.Vivid -> base.with(Tool.Vibrance, 45).with(Tool.Saturation, 15).with(Tool.Contrast, contrast + 14).with(Tool.Clarity, 18).with(Tool.Sharpness, 25)
         Style.Mono -> base.with(Tool.Saturation, -100).with(Tool.Contrast, contrast + 18).with(Tool.Clarity, 20)
