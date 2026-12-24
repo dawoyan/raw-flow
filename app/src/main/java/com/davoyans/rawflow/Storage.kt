@@ -57,6 +57,8 @@ interface PhotoDao {
     suspend fun defer(id: Long, revision: Int): Int
     @Query("UPDATE Photo SET state = 'Cancelled', progress = 0, error = NULL WHERE id = :id AND state IN ('Waiting', 'Optimizing')")
     suspend fun cancel(id: Long): Int
+    @Query("UPDATE Photo SET state = 'Cancelled', progress = 0, error = NULL WHERE state IN ('Waiting', 'Optimizing')")
+    suspend fun cancelAll(): Int
     @Query("UPDATE Photo SET outputUri = NULL WHERE id = :id AND revision = :revision AND state = 'Cancelled'")
     suspend fun clearCancelledOutput(id: Long, revision: Int): Int
     @Query("UPDATE Photo SET state = 'Waiting', revision = revision + 1, progress = 0, error = NULL, outputUri = NULL, analysis = '', style = :style, maxEdge = :maxEdge WHERE id = :id AND state IN ('Failed', 'Cancelled', 'Ready') AND (state != 'Cancelled' OR outputUri IS NULL)")

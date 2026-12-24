@@ -54,6 +54,21 @@ class PhotoIntegrationTest {
         } finally { db.close() }
     }
 
+    @Test fun cancelAllKeepsFinishedPhotosAndBlocksActiveWorkers() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val dao = db.photos()
+            val active = dao.insert(Photo(sha256 = "active", path = "a", importedAt = 1))
+            val waiting = dao.insert(Photo(sha256 = "waiting", path = "b", importedAt = 2))
+            val ready = dao.insert(Photo(sha256 = "ready", path = "c", importedAt = 3, state = "Ready"))
+            assertEquals(1, dao.markActive(active, 0, 50))
+            assertEquals(2, dao.cancelAll())
+            assertEquals("Cancelled", dao.byId(waiting)?.state)
+            assertEquals("Ready", dao.byId(ready)?.state)
+            assertEquals(0, dao.complete(active, 0, "content://test/1", "analysis"))
+        } finally { db.close() }
+    }
+
     @Test fun exportRotatesPixelsAndDoesNotCopyGps() = runBlocking {
         val src = File.createTempFile("oriented", ".jpg", context.cacheDir)
         val out = File.createTempFile("processed", ".jpg", context.cacheDir)

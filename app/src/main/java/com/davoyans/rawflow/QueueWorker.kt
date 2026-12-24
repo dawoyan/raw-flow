@@ -11,6 +11,8 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Environment
+import android.os.Build
+import android.content.BroadcastReceiver
 import android.provider.MediaStore
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
@@ -46,7 +48,7 @@ class QueueWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         // Android may forbid promotion from a background launch. Do not lose queued
         // items: WorkManager still runs the normal constrained work when allowed.
         var foreground = try {
-            setForeground(ForegroundInfo(NOTIFICATION_ID, notification(null, 0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC))
+            setForeground(ForegroundInfo(NOTIFICATION_ID, notification(null, 0), if (Build.VERSION.SDK_INT >= 35) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC))
             true
         } catch (e: CancellationException) { throw e } catch (_: IllegalStateException) { false } catch (_: SecurityException) { false }
 
@@ -134,12 +136,18 @@ class QueueWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
     private fun notification(photo: Photo?, progress: Int): Notification {
         val open = PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        fun action(action: String, requestCode: Int) = PendingIntent.getBroadcast(app, requestCode,
+            Intent(app, QueueActionReceiver::class.java).setAction(action),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(app, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(app.getString(R.string.processing_channel))
             .setContentText(photo?.displayName ?: app.getString(R.string.preparing))
             .setProgress(100, progress, photo == null)
-            .setOnlyAlertOnce(true).setOngoing(true).setContentIntent(open).build()
+            .setOnlyAlertOnce(true).setOngoing(true).setContentIntent(open)
+            .addAction(Notification.Action.Builder(null, app.getString(R.string.pause), action(QueueActionReceiver.PAUSE, 1)).build())
+            .addAction(Notification.Action.Builder(null, app.getString(R.string.cancel_processing), action(QueueActionReceiver.CANCEL, 2)).build())
+            .build()
     }
 
     private fun exists(uri: Uri): Boolean = runCatching {
@@ -176,4 +184,27 @@ fun filename(photo: Photo): String {
     val date = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(moment)
     val suffix = if (photo.revision > 0) "_r${photo.revision + 1}" else ""
     return "${date}_${photo.sha256.take(10)}_${photo.id}$suffix.jpg"
+}
+
+/** Notification commands update the durable queue before the worker observes them. */
+class QueueActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val app = context.applicationContext as RawFlowApp
+        val pending = goAsync()
+        app.scope.launch {
+            try {
+                when (intent.action) {
+                    PAUSE -> app.settings.change(paused = true)
+                    CANCEL -> {
+                        withContext(Dispatchers.IO) { app.db.photos().cancelAll() }
+                        app.schedule() // Clean pending MediaStore reservations.
+                    }
+                }
+            } finally { pending.finish() }
+        }
+    }
+    companion object {
+        const val PAUSE = "com.davoyans.rawflow.PAUSE_QUEUE"
+        const val CANCEL = "com.davoyans.rawflow.CANCEL_QUEUE"
+    }
 }
