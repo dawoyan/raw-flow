@@ -161,6 +161,12 @@ class PhotoLayers(private val pixels: IntArray, val w: Int, val h: Int, faces: L
     val animal: FloatArray?; val animalEyes: FloatArray?
     val face: FloatArray?; val skin: FloatArray?; val eyes: FloatArray?; val lips: FloatArray?
     val background: FloatArray?
+    internal val head: FloatArray?
+    /** Stray light lying over the head, in linear red, green, blue. */
+    internal val veil: FloatArray
+    /** Around the eyes, and how blue the brows and sockets are there, relative to brightness. */
+    internal val sockets: FloatArray?
+    internal val socketBlue: Float
     val base: FloatArray
     internal val skinSmooth: Array<FloatArray>?
     // Only noise reduction and background blur need these, so they are made when first used.
@@ -222,12 +228,32 @@ class PhotoLayers(private val pixels: IntArray, val w: Int, val h: Int, faces: L
             lips = softBlur(lip, w, h, max(1, (faceWidth / 80).toInt()))
             val soft = softBlur(glow, w, h, max(2, (faceWidth / 9).toInt()))
             face = if (personMask == null) soft else FloatArray(size) { soft[it] * (0.15f + 0.85f * personMask[it]) }
+            // Light from a window behind adds the same haze everywhere on the head. The darkest hair, brows and pupils show it alone.
+            val around = FloatArray(size)
+            faces.forEach { f -> fillPolygon(grown(f.oval, 1.45f, 1.5f), w, h, around) }
+            val softHead = softBlur(around, w, h, max(2, (faceWidth / 8).toInt()))
+            head = if (personMask == null) softHead else FloatArray(size) { softHead[it] * personMask[it] }
+            val dark = (0 until size).filter { around[it] > 0f && (personMask == null || personMask[it] > 0.8f) }
+            veil = FloatArray(3) { c ->
+                val source = when (c) { 0 -> r; 1 -> g; else -> b }
+                if (dark.size < 50) 0f else { val sorted = FloatArray(dark.size) { source[dark[it]] }; sorted.sort(); lin(sorted[sorted.size * 4 / 100]) * 0.92f }
+            }
+            // Real blue eyes have brown or dark brows. Where brows and sockets are blue as well, it is stray light.
+            val near = FloatArray(size); val pupils = FloatArray(size)
+            for (f in faces) {
+                (f.eyes + f.brows).forEach { fillPolygon(grown(it, 1.5f, 2.6f), w, h, near) }
+                f.eyes.forEach { fillPolygon(grown(it, 1.1f, 1.3f), w, h, pupils) }
+            }
+            sockets = softBlur(near, w, h, max(1, (faceWidth / 22).toInt()))
+            val shade = (0 until size).filter { near[it] > 0f && pupils[it] == 0f && inside[it] > 0f }.sortedBy { luma[it] }.let { it.take(it.size * 4 / 10) }
+            val blue = median(shade.map(::cb))
+            socketBlue = if (shade.size < 12 || blue <= 0.02f) 0f else blue
             val radius = max(2, (faceWidth / 22).roundToInt())
             // Relative to the skin's brightness, so a dark face keeps its jawline and nose.
             val level = if (sampled > 0) (faceSum / sampled).toFloat().coerceIn(0.12f, 0.8f) else 0.5f
             val eps = 0.012f * level * level
             skinSmooth = arrayOf(r, g, b).map { guidedFilter(luma, it, w, h, radius, eps) }.toTypedArray()
-        } else { face = null; skin = null; eyes = null; lips = null; skinSmooth = null }
+        } else { face = null; skin = null; eyes = null; lips = null; skinSmooth = null; head = null; veil = FloatArray(3); sockets = null; socketBlue = 0f }
         skinCb = cbMean; skinCr = crMean
 
         var person = personMask
@@ -289,7 +315,8 @@ class PhotoLayers(private val pixels: IntArray, val w: Int, val h: Int, faces: L
         scene = SceneInfo(faces.size, if (sampled > 0) (faceSum / sampled * 255).roundToInt() else 0, stats.mean.roundToInt(), stats.low, stats.high,
             (back * 100 / size).roundToInt(), (nature * 100L / size).toInt(), (stats.clippedHighlights * 100).roundToInt(), (facePixels * 100L / size).toInt(),
             (stats.clippedShadows * 100).roundToInt(),
-            animals.size, animals.count { it.head != null }, animals.firstOrNull()?.kind?.ordinal ?: 0, animalLuma)
+            animals.size, animals.count { it.head != null }, animals.firstOrNull()?.kind?.ordinal ?: 0, animalLuma,
+            (enc(0.2126f * veil[0] + 0.7152f * veil[1] + 0.0722f * veil[2]) * 255).roundToInt())
     }
 
     private fun channel(i: Int, shift: Int) = (pixels[i] ushr shift and 255) / 255f
@@ -318,7 +345,7 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
     private val warmth = v(Tool.Warmth); private val tint = v(Tool.Tint)
     private val vibrance = v(Tool.Vibrance); private val saturation = v(Tool.Saturation)
     private val sharpness = v(Tool.Sharpness); private val clarity = v(Tool.Clarity); private val noise = v(Tool.Noise); private val vignette = v(Tool.Vignette)
-    private val faceLight = v(Tool.FaceLight); private val skinSmooth = v(Tool.SkinSmooth); private val skinTone = v(Tool.SkinTone)
+    private val haze = v(Tool.FaceHaze); private val faceLight = v(Tool.FaceLight); private val skinSmooth = v(Tool.SkinSmooth); private val skinTone = v(Tool.SkinTone)
     private val eyePower = v(Tool.Eyes); private val lipPower = v(Tool.Lips)
     private val fur = v(Tool.AnimalFur); private val animalLight = v(Tool.AnimalLight); private val animalColor = v(Tool.AnimalColor)
     private val animalEyes = v(Tool.AnimalEyes)
@@ -326,8 +353,10 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
     private val backVibrance = v(Tool.BackVibrance); private val backSaturation = v(Tool.BackSaturation); private val backLight = v(Tool.BackLight)
     private val backClarity = v(Tool.BackClarity); private val backSharpness = v(Tool.BackSharpness); private val backBlur = v(Tool.BackBlur)
     private val usesGain = exposure != 0f || highlights != 0f || shadows != 0f || warmth != 0f || tint != 0f || vignette != 0f ||
-        faceLight != 0f || eyePower != 0f || backLight != 0f || animalLight != 0f || animalEyes != 0f
+        faceLight != 0f || eyePower != 0f || backLight != 0f || animalLight != 0f || animalEyes != 0f || haze != 0f
     private val identity = edits.isZero
+    // Skin evened or cleared around blue-tinted eyes would make them look blue, so they are corrected together.
+    private val untint = if (layers.socketBlue > 0f) min(1f, skinTone * 2.5f + haze * 1.5f + faceLight.coerceAtLeast(0f)) * min(1f, layers.socketBlue / 0.08f) else 0f
 
     // Position of every output column inside the maps.
     private val mapX = IntArray(width); private val mapFx = FloatArray(width)
@@ -424,6 +453,8 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
                 r += (soft(0) - r) * near; g += (soft(1) - g) * near; b += (soft(2) - b) * near
             }
 
+            val ownColour = if (eye > 0f) max(r, max(g, b)) - min(r, min(g, b)) else 0f
+
             // 2. Light, in linear space.
             if (usesGain) {
                 val base = at(layers.base, x)
@@ -435,6 +466,11 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
                 r = toLinear(r) * (1f + 0.28f * warmth) * (1f + 0.08f * tint)
                 g = toLinear(g) * (1f - 0.16f * tint)
                 b = toLinear(b) * (1f - 0.28f * warmth) * (1f + 0.08f * tint)
+                if (haze > 0f && layers.head != null) {
+                    // Taken away per colour, so blue haze leaves no blue shadows or eyes behind.
+                    val k = haze * at(layers.head, x)
+                    if (k > 0.003f) { r = clear(r, layers.veil[0] * k); g = clear(g, layers.veil[1] * k); b = clear(b, layers.veil[2] * k) }
+                }
                 val l = 0.2126f * r + 0.7152f * g + 0.0722f * b
                 if (abs(ev) > 0.0005f && l > 0f) {
                     val gain = exp(ev * 0.6931472f)
@@ -469,24 +505,36 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
             val current = if (hi > 0.001f) (hi - lo) / hi else 0f
             val room = (1f - current) * (1f - current * 0.5f)
             var sat = 1f + saturation + backSaturation * back
-            val vib = vibrance * (1f - 0.7f * skin) + backVibrance * back + animalColor * 0.6f * animal + animalEyes * 0.6f * animalEye
+            val vib = vibrance * (1f - 0.7f * skin) + backVibrance * back + animalColor * 0.6f * animal * (1f - animalEye)
             if (vib != 0f) {
                 // Greens, blues and sunset tones get the full push; near-greys stay grey so nothing turns muddy.
                 val coloured = step(0.02f, 0.12f, current)
                 sat *= 1f + vib * (if (vib > 0f) 1.15f * room * coloured else 0.8f)
             }
             if (lip > 0f) sat += lipPower * 0.7f * lip
-            if (eye > 0f) sat += eyePower * eye * (if (current < 0.28f && l > 0.35f) -0.45f else 0.1f)
             sat = if (saturation <= -1f) 0f else max(0f, sat)
             val follow = if (before > 0.004f) sqrt(l / before).coerceIn(0.6f, 1.5f) else 1f
             var dr = (r - before) * sat * follow; var dg = (g - before) * sat * follow; var db = (b - before) * sat * follow
             if (skinTone > 0f && skin > 0.004f && saturation > -1f) {
                 // Pull blotches and colour casts towards this person's own average skin colour.
                 val k = skin * skinTone * 0.75f
-                val ideal = 1.06f * (l + 0.08f) * (1f + saturation)
+                val ideal = (l + 0.08f) * (1f + saturation)
                 val tr = layers.skinCr * ideal; val tb = layers.skinCb * ideal
                 dr += (tr - dr) * k; db += (tb - db) * k
                 dg += (-(0.2126f * tr + 0.0722f * tb) / 0.7152f - dg) * k
+            }
+            val socket = if (untint > 0f && layers.sockets != null) at(layers.sockets, x) * untint else 0f
+            if (socket > 0.004f) {
+                // Blue lids and brows take on this person's own skin tone, the eye itself a weaker one.
+                val k = socket * step(-0.04f, 0.06f, db / (l + 0.08f)) * 0.85f
+                val own = (0.95f - 0.4f * (layers.eyes?.let { at(it, x) } ?: 0f)) * (l + 0.08f)
+                val tr = layers.skinCr * own; val tb = min(0f, layers.skinCb) * own
+                dr += (tr - dr) * k; db += (tb - db) * k; dg = -(0.2126f * dr + 0.0722f * db) / 0.7152f
+            }
+            if (eye > 0f) {
+                // Eyes get light and clarity only: the light must not make their colour stronger.
+                val now = max(dr, max(dg, db)) - min(dr, min(dg, db))
+                if (now > ownColour && now > 0f) { val s = 1f + (ownColour / now - 1f) * min(1f, eye * eyePower * 3f); dr *= s; dg *= s; db *= s }
             }
             val top = max(dr, max(dg, db)); val bottom = min(dr, min(dg, db))
             var fit = 1f
@@ -499,6 +547,8 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
         }
     }
 
+    /** Removes [veil] with a soft end, so the darkest parts keep some shape instead of turning into black holes. */
+    private fun clear(c: Float, veil: Float): Float { val d = c - veil; val soft = veil * 0.35f + 1e-5f; return if (d > soft) d else soft * exp((d - soft) / soft) * min(1f, c / soft) }
     private fun luma8(p: Int) = (0.2126f * (p ushr 16 and 255) + 0.7152f * (p ushr 8 and 255) + 0.0722f * (p and 255)) / 255f
 }
 

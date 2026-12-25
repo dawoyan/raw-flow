@@ -77,6 +77,7 @@ private fun toolLabel(tool: Tool) = when (tool) {
     Tool.Noise -> R.string.tool_noise
     Tool.Vignette -> R.string.tool_vignette
     Tool.FaceLight -> R.string.tool_face_light
+    Tool.FaceHaze -> R.string.tool_face_haze
     Tool.SkinSmooth -> R.string.tool_skin_smooth
     Tool.SkinTone -> R.string.tool_skin_tone
     Tool.Eyes -> R.string.tool_eyes
