@@ -46,14 +46,14 @@ jobs:
           echo "signed with the saved key"
           if [ -f .no-publish ]; then exit 0; fi
           git fetch origin apk-downloads
-          git worktree add ../apk FETCH_HEAD~1
+          git worktree add ../apk FETCH_HEAD
           cp app/build/outputs/apk/debug/app-debug.apk "../apk/$name"
           cd ../apk
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "$name"
           git commit -m "Add RawFlow $version debug APK built on GitHub"
-          git push --force origin HEAD:apk-downloads
+          git push origin HEAD:apk-downloads
   device:
     if: ${{ !contains(github.event.head_commit.message, '[tests passed]') }}
     runs-on: ubuntu-latest
