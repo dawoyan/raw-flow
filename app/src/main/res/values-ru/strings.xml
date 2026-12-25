@@ -206,4 +206,5 @@
     <string name="mark_face_hint">Обведите лицо: проведите пальцем от волос до подбородка.</string>
     <string name="debug_copy">Копировать отладочную информацию</string>
     <string name="debug_copied">Информация скопирована. Вставьте её в чат.</string>
+    <string name="tool_face_haze">Убрать дымку</string>
 </resources>

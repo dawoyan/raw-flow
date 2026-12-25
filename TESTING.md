@@ -53,3 +53,8 @@ Instrumented tests:
 - [ ] A dark face in front of a window is found; if not, "Mark the face yourself" works.
 - [ ] Replace original: the system asks once, the gallery keeps date, place and position; declining saves a copy.
 - [ ] The copy appears next to the original with `_RF` in its name.
+
+## 0.5.2 additions still to check on a phone
+
+- [ ] Backlit face at a window: brown eyes stay brown, sockets are not blue, and "Clear haze" removes the milky look without darkening the face.
+- [ ] Real blue and green eyes keep their color with the Eyes slider at 100.

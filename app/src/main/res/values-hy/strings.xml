@@ -204,4 +204,5 @@
     <string name="mark_face_hint">Նշեք դեմքը՝ մատը տանելով մազերից մինչև կզակը։</string>
     <string name="debug_copy">Պատճենել վրիպազերծման տվյալները</string>
     <string name="debug_copied">Տվյալները պատճենված են։ Տեղադրեք դրանք զրույցում։</string>
+    <string name="tool_face_haze">Մաքրել մշուշը</string>
 </resources>
