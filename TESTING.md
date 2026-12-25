@@ -58,3 +58,10 @@ Instrumented tests:
 
 - [ ] Backlit face at a window: brown eyes stay brown, sockets are not blue, and "Clear haze" removes the milky look without darkening the face.
 - [ ] Real blue and green eyes keep their color with the Eyes slider at 100.
+
+## 0.5.3 additions still to check on a phone
+
+- [ ] Long press or Select, then each group (not processed, processed, liked, disliked) selects the right photos; "Only selected" shows them.
+- [ ] Delete "From the whole phone": Android asks once, original and `_RF` copies are in the trash, unrelated photos stay. Declining deletes nothing.
+- [ ] Export to a folder and share with 20+ photos; process 20+ photos with one look.
+- [ ] The selection bar fits in Armenian and Russian, upright and sideways.

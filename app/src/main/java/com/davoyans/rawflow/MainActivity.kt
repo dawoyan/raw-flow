@@ -18,6 +18,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -58,6 +59,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.content.IntentCompat
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import androidx.lifecycle.lifecycleScope
 
@@ -136,10 +138,93 @@ class MainActivity : ComponentActivity() {
     }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    // Kept across recreation, because Android's own dialogs can outlive this Activity.
+    private var batchIds = longArrayOf()
+    private var trashIds = longArrayOf()
+    private val folderForExport = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        val ids = batchIds; batchIds = longArrayOf()
+        if (tree != null && ids.isNotEmpty()) app.scope.launch {
+            Toast.makeText(app, R.string.export_started, Toast.LENGTH_SHORT).show()
+            val photos = ids.toList().mapNotNull { app.db.photos().byId(it) }.filter { it.state == "Ready" }
+            val saved = withContext(Dispatchers.IO) { saveTo(app, tree, photos) }
+            DebugLog.add("batch", "saved $saved of ${ids.size} to a folder")
+            Toast.makeText(app, app.getString(R.string.export_done, saved, ids.size), Toast.LENGTH_LONG).show()
+        }
+    }
+    private val deleteAccess = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (app.originals.allowed) askTrash() else { batchIds = longArrayOf(); Toast.makeText(this, R.string.delete_no_access, Toast.LENGTH_LONG).show() }
+    }
+    private val trashAccess = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val ids = batchIds.toList(); val trashed = trashIds.toSet()
+        batchIds = longArrayOf(); trashIds = longArrayOf()
+        DebugLog.add("batch", "Android asked about ${trashed.size} files: ${if (result.resultCode == RESULT_OK) "moved to trash" else "declined"}")
+        if (result.resultCode == RESULT_OK) app.importer.remove(ids, trashed)
+        else Toast.makeText(this, R.string.delete_declined, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun delete(photos: List<Photo>, everywhere: Boolean) {
+        DebugLog.add("batch", "delete ${photos.size}, ${if (everywhere) "also from the phone" else "only from the app"}")
+        if (!everywhere) { app.importer.remove(photos.map { it.id }); return }
+        batchIds = photos.map { it.id }.toLongArray()
+        if (app.originals.allowed) askTrash() else deleteAccess.launch(Originals.permissions)
+    }
+
+    private fun askTrash() {
+        val ids = batchIds.toList()
+        lifecycleScope.launch {
+            val chosen = mutableListOf<Long>(); val files = linkedSetOf<Uri>(); var missing = 0
+            withContext(Dispatchers.IO) {
+                val all = app.db.photos().observe().first()
+                val foreign = all.filter { it.id !in ids }.mapNotNull { p -> p.outputUri?.let { runCatching { android.content.ContentUris.parseId(Uri.parse(it)) }.getOrNull() } }.toSet()
+                for (photo in all.filter { it.id in ids }) {
+                    // Android accepts at most 2000 files at once; the rest stays in the library for another round.
+                    if (files.size > 1900) break
+                    val found = app.originals.everywhere(photo, foreign)
+                    if (found.isEmpty()) missing++
+                    files += found; chosen += photo.id
+                }
+            }
+            DebugLog.add("batch", "${files.size} files of ${chosen.size} photos in the gallery, nothing found for $missing")
+            if (missing > 0) Toast.makeText(this@MainActivity, getString(R.string.delete_missing, missing), Toast.LENGTH_LONG).show()
+            if (files.isEmpty()) { batchIds = longArrayOf(); app.importer.remove(chosen); return@launch }
+            batchIds = chosen.toLongArray(); trashIds = files.map { android.content.ContentUris.parseId(it) }.toLongArray()
+            val ask = android.provider.MediaStore.createTrashRequest(contentResolver, files.toList(), true)
+            trashAccess.launch(androidx.activity.result.IntentSenderRequest.Builder(ask.intentSender).build())
+        }
+    }
+
+    private fun process(photos: List<Photo>, style: String, strength: Int) {
+        lifecycleScope.launch {
+            val dao = app.db.photos()
+            val queued = photos.count { dao.restyle(it.id, style, strength) > 0 || dao.requeue(it.id, style, it.maxEdge, strength) > 0 }
+            DebugLog.add("batch", "process $queued of ${photos.size} as $style $strength")
+            app.schedule()
+            val text = getString(R.string.process_queued, queued) + if (app.settings.values.value.paused) "\n" + getString(R.string.queue_paused) else ""
+            Toast.makeText(this@MainActivity, text, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun shareAll(photos: List<Photo>) {
+        val uris = ArrayList(photos.mapNotNull { it.outputUri?.let(Uri::parse) })
+        if (uris.isEmpty()) return
+        try {
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "image/jpeg"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                clipData = android.content.ClipData.newRawUri("RawFlow", uris[0]).apply { uris.drop(1).forEach { addItem(android.content.ClipData.Item(it)) } }
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }, getString(R.string.share_photo)))
+        } catch (_: Exception) {
+            Toast.makeText(this, R.string.output_unavailable, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         finishAfterShare = savedInstanceState?.getBoolean("finishAfterShare") ?: false
         observedShareImport = savedInstanceState?.getBoolean("observedShareImport") ?: false
+        batchIds = savedInstanceState?.getLongArray("batchIds") ?: longArrayOf()
+        trashIds = savedInstanceState?.getLongArray("trashIds") ?: longArrayOf()
         lifecycleScope.launch {
             app.importer.status.collect { status ->
                 if (finishAfterShare && status.running) observedShareImport = true
@@ -210,7 +295,9 @@ class MainActivity : ComponentActivity() {
                     onOpen = ::openOutput,
                     onNotifications = ::requestNotifications,
                     onResumeImports = app.importer::resumePending,
-                    onRemove = app.importer::remove,
+                    onRemove = { delete(listOf(it), false) },
+                    batch = remember { BatchActions(onProcess = ::process, onShare = ::shareAll, onDelete = ::delete,
+                        onSave = { photos -> batchIds = photos.map { it.id }.toLongArray(); folderForExport.launch(null) }) },
                     onGemmaInstall = { modelFile.launch(arrayOf("*/*")) },
                     onGemmaRemove = app.gemma::remove,
                     onGemmaDownload = app.gemma::download,
@@ -230,6 +317,8 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("finishAfterShare", finishAfterShare)
         outState.putBoolean("observedShareImport", observedShareImport)
+        outState.putLongArray("batchIds", batchIds)
+        outState.putLongArray("trashIds", trashIds)
         super.onSaveInstanceState(outState)
     }
 
@@ -308,7 +397,7 @@ private fun filterLabel(value: String): Int = when (value) {
     "Cancelled" -> R.string.cancelled
     else -> R.string.all
 }
-private fun stateLabel(value: String): Int = when (value) {
+internal fun stateLabel(value: String): Int = when (value) {
     "Ready" -> R.string.ready
     "Optimizing", "Processing" -> R.string.optimizing
     "Failed" -> R.string.failed
@@ -340,7 +429,7 @@ internal fun LibraryScreen(
     onShare: (Photo) -> Unit, onOpen: (Photo) -> Unit, onNotifications: () -> Unit,
     onResumeImports: () -> Unit, onRemove: (Photo) -> Unit, onGemmaInstall: () -> Unit, onGemmaRemove: () -> Unit,
     onGemmaCancel: () -> Unit, onGemmaSuggest: (Photo) -> Unit, onGemmaDownload: () -> Unit, onGemmaFolder: () -> Unit, onGemmaDirect: () -> Unit,
-    onEdit: (Photo, String, String, Boolean) -> Unit = { _, _, _, _ -> }
+    onEdit: (Photo, String, String, Boolean) -> Unit = { _, _, _, _ -> }, batch: BatchActions = remember { BatchActions() }
 ) {
     var filter by rememberSaveable { mutableStateOf("All") }
     var query by rememberSaveable { mutableStateOf("") }
@@ -356,8 +445,18 @@ internal fun LibraryScreen(
     val context = LocalContext.current
     val waiting = photos.count { it.active } + stacks.count { it.active }
     val ready = photos.count { it.state == "Ready" } + stacks.count { it.state == "Ready" }
-    val visible = remember(photos, filter, query, newest) {
-        photos.filter { photo ->
+    val viewPrefs = remember { context.getSharedPreferences("rawflow_view", android.content.Context.MODE_PRIVATE) }
+    var list by remember { mutableStateOf(viewPrefs.getBoolean("list", false)) }
+    var picking by rememberSaveable { mutableStateOf(false) }
+    var picked by rememberSaveable { mutableStateOf(emptyList<Long>()) }
+    var onlyPicked by rememberSaveable { mutableStateOf(false) }
+    fun stopPicking() { picking = false; picked = emptyList(); onlyPicked = false }
+    val votes by learning.revision.collectAsState()
+    val ratings = remember(photos, votes) { photos.associate { it.id to learning.choice(it) } }
+    val chosen = remember(photos, picked) { picked.toSet().let { ids -> photos.filter { it.id in ids && it.state != "Removing" } } }
+    val chosenIds = remember(chosen) { chosen.map { it.id }.toSet() }
+    val visible = remember(photos, filter, query, newest, onlyPicked, chosenIds) {
+        if (onlyPicked) photos.filter { it.id in chosenIds }.let { if (newest) it else it.reversed() } else photos.filter { photo ->
             (filter == "All" || (filter == "Queue" && photo.active) || photo.state == filter)
                 && (query.isBlank() || photo.displayName.contains(query.trim(), ignoreCase = true))
         }.let { if (newest) it else it.reversed() }
@@ -385,13 +484,19 @@ internal fun LibraryScreen(
         PhotoViewer(selectedPhoto, cache, prefs, gemma, learning, onEdit = { editing = true }, onDismiss = { selected = null; editing = false }, onCancel = { onCancel(selectedPhoto.id) },
             onRequeue = { style, strength -> onRequeue(selectedPhoto, style, strength) },
             onShare = { onShare(selectedPhoto) }, onOpen = { onOpen(selectedPhoto) },
-            onRemove = { onRemove(selectedPhoto); selected = null },
+            onRemove = { onRemove(selectedPhoto); selected = null }, onRemoveEverywhere = { batch.onDelete(listOf(selectedPhoto), true); selected = null },
             onSuggest = { onGemmaSuggest(selectedPhoto) }, onGemmaCancel = onGemmaCancel)
         return
     }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            BackHandler(enabled = picking) { stopPicking() }
+            if (picking) {
+                // Groups follow the search text, so nothing outside the shown search is ever selected.
+                val found = remember(photos, query) { photos.filter { query.isBlank() || it.displayName.contains(query.trim(), ignoreCase = true) } }
+                SelectionHeader(chosen.size, Pick.entries.associateWith { pick -> found.count { pick.matches(it, ratings[it.id]) } }, onlyPicked, { onlyPicked = it },
+                    onPick = { pick -> filter = "All"; onlyPicked = false; picked = found.filter { pick.matches(it, ratings[it.id]) }.map { it.id } }, onClose = ::stopPicking)
+            } else Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(52.dp).clip(RoundedCornerShape(15.dp)).background(Color(0xFF101720))) {
                     Image(painterResource(R.drawable.ic_camera_foreground), null, Modifier.fillMaxSize())
                 }
@@ -402,7 +507,7 @@ internal fun LibraryScreen(
                 }
                 TextButton(onClick = { settings = true }) { Text(stringResource(R.string.settings)) }
             }
-            val visibleStacks = if (selectingStack || query.isNotBlank()) emptyList() else stacks.filter {
+            val visibleStacks = if (selectingStack || picking || query.isNotBlank()) emptyList() else stacks.filter {
                 filter == "All" || (filter == "Queue" && it.active) || it.state == filter
             }
             // Stays in place while the photos scroll, so Continue is always reachable.
@@ -415,7 +520,7 @@ internal fun LibraryScreen(
             }
             // The controls scroll with the photos: on a small or sideways screen they must not squeeze the photos out.
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(150.dp),
+                columns = if (list) GridCells.Fixed(1) else GridCells.Adaptive(150.dp),
                 modifier = Modifier.weight(1f).testTag("library-grid"),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -423,14 +528,17 @@ internal fun LibraryScreen(
             ) {
                 item(key = "controls", span = { GridItemSpan(maxLineSpan) }) {
                     Column {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!picking) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = onImport, modifier = Modifier.weight(1f), enabled = !importing.running) {
                                 Text(stringResource(R.string.import_photos))
                             }
                             OutlinedButton(onClick = onFiles, enabled = !importing.running) { Text(stringResource(R.string.browse_files)) }
                         }
-                        if (!selectingStack) OutlinedButton(onClick = { selectingStack = true; selection = emptyList(); mainPhoto = null }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.stack_make)) }
-                        Card(Modifier.fillMaxWidth().padding(vertical = 10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                        if (!selectingStack && !picking) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { picking = true }, modifier = Modifier.weight(1f), enabled = photos.isNotEmpty()) { Text(stringResource(R.string.select)) }
+                            OutlinedButton(onClick = { selectingStack = true; selection = emptyList(); mainPhoto = null }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.stack_make)) }
+                        }
+                        if (!picking) Card(Modifier.fillMaxWidth().padding(vertical = 10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(stringResource(R.string.queue_summary, ready, waiting), style = MaterialTheme.typography.titleSmall)
@@ -468,11 +576,16 @@ internal fun LibraryScreen(
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 filters.forEach { value ->
-                                    FilterChip(selected = filter == value, onClick = { filter = value }, label = { Text(stringResource(filterLabel(value))) })
+                                    FilterChip(selected = filter == value, onClick = { filter = value; onlyPicked = false }, label = { Text(stringResource(filterLabel(value))) })
                                 }
                             }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             TextButton(onClick = { newest = !newest }) {
                                 Text(stringResource(if (newest) R.string.newest else R.string.oldest))
+                            }
+                            TextButton(onClick = { list = !list; viewPrefs.edit().putBoolean("list", list).apply() }, modifier = Modifier.testTag("view-toggle")) {
+                                Text(stringResource(if (list) R.string.view_grid else R.string.view_list))
                             }
                         }
                     }
@@ -487,15 +600,18 @@ internal fun LibraryScreen(
                     }
                 }
                 items(visibleStacks, key = { "stack-${it.id}" }) { stack ->
-                    StackCard(stack, photos.firstOrNull { it.id == stack.referenceId }, cache,
+                    StackCard(stack, photos.firstOrNull { it.id == stack.referenceId }, cache, if (list) 3f else 1.24f,
                         onClick = { if (stack.state == "Ready") selectedStack = stack.id },
                         onCancel = { onCancelStack(stack.id) }, onRetry = { onRetryStack(stack.id) },
                         onRedo = { onRedoStack(stack.id) }, onRemove = { onRemoveStack(stack.id) })
                 }
                 items(visible, key = { "photo-${it.id}" }) { photo ->
-                    PhotoCard(photo, cache, selectingStack, photo.id in selection, photo.id == mainPhoto,
-                        onMain = { mainPhoto = photo.id }) {
-                        if (!selectingStack) selected = photo.id else if (photo.id in selection) {
+                    val marked = if (picking) photo.id in chosenIds else photo.id in selection
+                    val long: () -> Unit = { if (!selectingStack && !picking) { picking = true; picked = listOf(photo.id) } }
+                    val tap: () -> Unit = {
+                        if (picking) { picked = if (photo.id in chosenIds) picked - photo.id else picked + photo.id }
+                        else if (!selectingStack) { selected = photo.id }
+                        else if (photo.id in selection) {
                             selection = selection - photo.id
                             if (mainPhoto == photo.id) mainPhoto = selection.firstOrNull()
                         } else if (selection.size < 5) {
@@ -503,8 +619,11 @@ internal fun LibraryScreen(
                             if (mainPhoto == null) mainPhoto = photo.id
                         } else Toast.makeText(context, R.string.stack_select_limit, Toast.LENGTH_SHORT).show()
                     }
+                    if (list) PhotoRow(photo, cache, ratings[photo.id], selectingStack || picking, marked, if (selectingStack) photo.id == mainPhoto else null, { mainPhoto = photo.id }, long, tap)
+                    else PhotoCard(photo, cache, ratings[photo.id], selectingStack || picking, marked, if (selectingStack) photo.id == mainPhoto else null, { mainPhoto = photo.id }, long, tap)
                 }
             }
+            if (picking) SelectionBar(chosen, prefs, batch, onDone = ::stopPicking)
         }
     }
     if (stackOptions) {
@@ -519,10 +638,13 @@ internal fun LibraryScreen(
     if (settings) SettingsDialog(prefs, gemma, learning, onChange, { settings = false }, onNotifications, onGemmaInstall, onGemmaRemove, onGemmaCancel, onGemmaDownload, onGemmaFolder, onGemmaDirect)
 }
 
+/** [main] is null outside of photo stack selection. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun PhotoCard(photo: Photo, cache: ThumbnailCache, selecting: Boolean = false, chosen: Boolean = false,
-                      main: Boolean = false, onMain: () -> Unit = {}, onClick: () -> Unit) {
-    Card(onClick = onClick, shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+private fun PhotoCard(photo: Photo, cache: ThumbnailCache, rating: String?, selecting: Boolean, chosen: Boolean,
+                      main: Boolean?, onMain: () -> Unit, onLong: () -> Unit, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Card(Modifier.clip(shape).combinedClickable(onLongClick = onLong, onClick = onClick), shape = shape, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Box(Modifier.fillMaxWidth().aspectRatio(1.24f)) {
             PreviewImage(photo, cache, 400, false, Modifier.fillMaxSize(), ContentScale.Crop)
             Surface(
@@ -539,10 +661,12 @@ private fun PhotoCard(photo: Photo, cache: ThumbnailCache, selecting: Boolean = 
             }
             if (selecting) {
                 Checkbox(checked = chosen, onCheckedChange = { onClick() }, modifier = Modifier.align(Alignment.TopEnd))
-                if (chosen) Surface(Modifier.align(Alignment.TopStart).padding(4.dp), color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(8.dp)) {
+                if (chosen && main != null) Surface(Modifier.align(Alignment.TopStart).padding(4.dp), color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(8.dp)) {
                     TextButton(onClick = onMain) { Text(stringResource(if (main) R.string.stack_main else R.string.stack_use_main)) }
                 }
             }
+            val mark = ratingMark(rating)
+            if (mark.isNotEmpty()) Text(mark, Modifier.align(Alignment.BottomEnd).padding(7.dp))
             if (photo.state == "Optimizing") LinearProgressIndicator(progress = { photo.progress / 100f },
                 modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter))
         }
@@ -556,7 +680,7 @@ private fun PhotoCard(photo: Photo, cache: ThumbnailCache, selecting: Boolean = 
 }
 
 @Composable
-private fun StackCard(job: StackJob, base: Photo?, cache: ThumbnailCache, onClick: () -> Unit, onCancel: () -> Unit, onRetry: () -> Unit,
+private fun StackCard(job: StackJob, base: Photo?, cache: ThumbnailCache, ratio: Float, onClick: () -> Unit, onCancel: () -> Unit, onRetry: () -> Unit,
                       onRedo: () -> Unit, onRemove: () -> Unit) {
     val context = LocalContext.current
     val display = (base ?: Photo(sha256 = "missing", path = "", importedAt = job.createdAt)).copy(
@@ -564,7 +688,7 @@ private fun StackCard(job: StackJob, base: Photo?, cache: ThumbnailCache, onClic
         state = if (job.state == "Ready") "Ready" else "Waiting", outputUri = job.outputUri)
     Card(onClick = onClick, shape = RoundedCornerShape(14.dp)) {
         PreviewImage(display, cache, 400, original = job.state != "Ready",
-            Modifier.fillMaxWidth().aspectRatio(1.24f), ContentScale.Crop)
+            Modifier.fillMaxWidth().aspectRatio(ratio), ContentScale.Crop)
         Column(Modifier.padding(10.dp)) {
             Text(display.name, style = MaterialTheme.typography.titleSmall)
             Text(stringResource(if (job.state == "Undone") R.string.stack_undone else stateLabel(job.state)), style = MaterialTheme.typography.bodySmall)
@@ -649,7 +773,7 @@ private fun StackOptionsDialog(base: Photo, others: List<Photo>, cache: Thumbnai
 }
 
 @Composable
-private fun PreviewImage(photo: Photo, cache: ThumbnailCache, edge: Int, original: Boolean, modifier: Modifier, scale: ContentScale,
+internal fun PreviewImage(photo: Photo, cache: ThumbnailCache, edge: Int, original: Boolean, modifier: Modifier, scale: ContentScale,
                          zoom: Float = 1f, pan: Offset = Offset.Zero) {
     val showOutput = photo.state == "Ready" && !original
     key(photo.id, photo.revision, original, showOutput, photo.outputUri, edge) {
@@ -675,7 +799,7 @@ private fun PreviewImage(photo: Photo, cache: ThumbnailCache, edge: Int, origina
 @Composable
 internal fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences, gemma: GemmaStatus, learning: LocalLearning, onDismiss: () -> Unit,
                         onCancel: () -> Unit, onRequeue: (String, Int) -> Unit, onShare: () -> Unit, onOpen: () -> Unit,
-                        onRemove: () -> Unit, onSuggest: () -> Unit, onGemmaCancel: () -> Unit, isStack: Boolean = false, onUndoStack: () -> Unit = {}, onEdit: () -> Unit = {}) {
+                        onRemove: () -> Unit, onSuggest: () -> Unit, onGemmaCancel: () -> Unit, isStack: Boolean = false, onUndoStack: () -> Unit = {}, onEdit: () -> Unit = {}, onRemoveEverywhere: () -> Unit = {}) {
     val learningRevision by learning.revision.collectAsState()
     val feedback = remember(photo.id, photo.revision, learningRevision) { learning.choice(photo) }
     var comparisonMode by rememberSaveable(photo.id) { mutableStateOf("compare") }
@@ -729,6 +853,13 @@ internal fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences
                         OutlinedButton(onClick = { zoom = (zoom * 1.5f).coerceAtMost(5f) }, enabled = zoom < 5f) { Text("+") }
                         TextButton(onClick = { zoom = 1f; pan = Offset.Zero }, enabled = zoom > 1f) { Text(stringResource(R.string.zoom_reset)) }
                     }
+                    if (!isStack) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(selected = feedback == "after", onClick = { learning.vote(photo, true) }, label = { Text("👍 " + stringResource(R.string.like)) })
+                            FilterChip(selected = feedback == "before", onClick = { learning.vote(photo, false) }, label = { Text("👎 " + stringResource(R.string.dislike)) })
+                        }
+                        Text(stringResource(R.string.learning_hint), style = MaterialTheme.typography.bodySmall)
+                    }
                 } else {
                     Text(stringResource(R.string.before), style = MaterialTheme.typography.titleSmall)
                     PreviewImage(photo, cache, 1600, true, Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 450.dp).aspectRatio(1f)
@@ -757,15 +888,6 @@ internal fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences
                     Text(stringResource(R.string.analysis_clipping, stats[3], stats[4]), style = MaterialTheme.typography.bodyMedium)
                     Text(stringResource(R.string.analysis_export, stats[5], stats[6]), style = MaterialTheme.typography.bodyMedium)
                     stats.getOrNull(8)?.let { Text(stringResource(R.string.effective_strength, it), style = MaterialTheme.typography.bodyMedium) }
-                }
-                if (photo.state == "Ready" && stats.getOrNull(7) == 1) {
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                    Text(stringResource(R.string.learning_question), style = MaterialTheme.typography.titleSmall)
-                    Text(stringResource(R.string.learning_hint), style = MaterialTheme.typography.bodySmall)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = feedback == "before", onClick = { learning.vote(photo, false) }, label = { Text(stringResource(R.string.prefer_before)) })
-                        FilterChip(selected = feedback == "after", onClick = { learning.vote(photo, true) }, label = { Text(stringResource(R.string.prefer_after)) })
-                    }
                 }
                 Spacer(Modifier.height(12.dp))
                 if (photo.state == "Removing") {
@@ -807,15 +929,16 @@ internal fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences
                         }
                     }
                     TextButton(onClick = { confirmRemove = true }, enabled = !gemma.busy && (photo.state != "Cancelled" || photo.outputUri == null)) {
-                        Text(stringResource(R.string.remove_photo), color = MaterialTheme.colorScheme.error)
+                        Text(stringResource(if (isStack) R.string.stack_remove else R.string.delete), color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
     }
-    if (confirmRemove) AlertDialog(onDismissRequest = { confirmRemove = false },
-        title = { Text(stringResource(R.string.remove_photo)) },
-        text = { Text(stringResource(if (isStack) R.string.stack_remove_confirmation else R.string.remove_confirmation)) },
-        confirmButton = { TextButton(onClick = { confirmRemove = false; onRemove() }) { Text(stringResource(R.string.remove_photo)) } },
+    if (confirmRemove && !isStack) DeleteDialog(1, onDismiss = { confirmRemove = false }) { everywhere -> confirmRemove = false; if (everywhere) onRemoveEverywhere() else onRemove() }
+    if (confirmRemove && isStack) AlertDialog(onDismissRequest = { confirmRemove = false },
+        title = { Text(stringResource(R.string.stack_remove)) },
+        text = { Text(stringResource(R.string.stack_remove_confirmation)) },
+        confirmButton = { TextButton(onClick = { confirmRemove = false; onRemove() }) { Text(stringResource(R.string.stack_remove)) } },
         dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text(stringResource(R.string.close)) } })
     if (confirmCancel) AlertDialog(onDismissRequest = { confirmCancel = false },
         title = { Text(stringResource(R.string.cancel_processing)) }, text = { Text(stringResource(R.string.cancel_confirmation)) },
@@ -833,7 +956,7 @@ internal fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences
 }
 
 @Composable
-private fun StyleOptions(style: String, strength: Int, onStyle: (String) -> Unit, onStrength: (Int) -> Unit) {
+internal fun StyleOptions(style: String, strength: Int, onStyle: (String) -> Unit, onStrength: (Int) -> Unit) {
     Text(stringResource(R.string.style_setting), fontWeight = FontWeight.SemiBold)
     LOOKS.forEach { s ->
         Row(Modifier.fillMaxWidth().clickable { onStyle(s.name) }, verticalAlignment = Alignment.CenterVertically) {
