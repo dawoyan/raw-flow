@@ -132,12 +132,24 @@ class PhotoImporter(private val app: RawFlowApp) {
         }
     }
 
-    fun remove(photo: Photo) {
-        app.scope.launch {
-            mutex.withLock {
-                withContext(Dispatchers.IO) {
-                    if (dao.beginRemove(photo.id) > 0) finishRemoval(photo)
+    /** Removes photos from the library, stopping their jobs first. [trashed]: what just went to the phone's trash, or null if the gallery stays as it is. */
+    fun remove(ids: List<Long>, trashed: Set<Long>? = null) = app.scope.launch {
+        mutex.withLock {
+            withContext(Dispatchers.IO) {
+                var cleaning = false
+                for (id in ids) {
+                    dao.cancel(id)
+                    val photo = dao.byId(id) ?: continue
+                    // A job may have finished while the phone asked for permission; its new copy has to go as well.
+                    if (trashed != null && photo.state == "Ready" && photo.replaces.isEmpty()) photo.outputUri?.let(Uri::parse)?.let { uri ->
+                        if (runCatching { android.content.ContentUris.parseId(uri) }.getOrNull() !in trashed) runCatching { resolver.delete(uri, null, null) }
+                    }
+                    // A stopped job first cleans up its unfinished output.
+                    var tries = 0
+                    while (dao.beginRemove(id) == 0 && tries++ < 50) { if (!cleaning) { cleaning = true; app.schedule() }; delay(200) }
+                    dao.byId(id)?.takeIf { it.state == "Removing" }?.let { finishRemoval(it) }
                 }
+                DebugLog.add("batch", "removed ${ids.size} from the library")
             }
         }
     }

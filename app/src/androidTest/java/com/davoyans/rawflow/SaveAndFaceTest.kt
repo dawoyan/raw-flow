@@ -25,9 +25,9 @@ class SaveAndFaceTest {
     private val app get() = ApplicationProvider.getApplicationContext<Context>() as RawFlowApp
     private val taken = 1_700_000_000_000L // 2023-11-14
 
-    private fun original(name: String): Pair<Uri, ByteArray> {
+    private fun original(name: String, red: Int = 60): Pair<Uri, ByteArray> {
         val file = File.createTempFile("original", ".jpg", app.cacheDir)
-        val bitmap = Bitmap.createBitmap(IntArray(800 * 600) { Color.rgb(60 + it % 90, 80, 70) }, 800, 600, Bitmap.Config.ARGB_8888)
+        val bitmap = Bitmap.createBitmap(IntArray(800 * 600) { Color.rgb(red + it % 90, 80, 70) }, 800, 600, Bitmap.Config.ARGB_8888)
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }; bitmap.recycle()
         ExifInterface(file.path).apply {
             setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.US).format(java.util.Date(taken)))
@@ -89,6 +89,35 @@ class SaveAndFaceTest {
             assertFalse(bytes.contentEquals(app.contentResolver.openInputStream(uri)!!.use { it.readBytes() }))
             checkKept(uri)
         } finally { app.contentResolver.delete(uri, null, null); File(done.path).delete() }
+    }
+
+    @Test fun deletingEverywhereFindsOriginalAndCopiesButNothingElse() = runBlocking {
+        val name = "IMG_${System.nanoTime()}"; val (uri, bytes) = original("$name.jpg")
+        val first = edit(uri, bytes, "")
+        // A second edit of the same photo leaves the first copy in the gallery.
+        app.db.photos().requeue(first.id, "Auto", 4096, 100, "Exposure=10")
+        TestListenableWorkerBuilder<QueueWorker>(app).setForegroundUpdater { _, _, _ -> com.google.common.util.concurrent.Futures.immediateVoidFuture() }.build().doWork()
+        val second = requireNotNull(app.db.photos().byId(first.id)); assertEquals("Ready", second.state); rescan(Uri.parse(second.outputUri))
+        val other = original("IMG_${System.nanoTime()}.jpg", 120).first
+        fun number(value: Uri) = android.content.ContentUris.parseId(value)
+        val copies = setOf(number(Uri.parse(first.outputUri)), number(Uri.parse(second.outputUri)))
+        try {
+            assertEquals(2, copies.size)
+            val found = app.originals.everywhere(second, emptySet()).map(::number).toSet()
+            assertEquals(copies + number(uri), found)
+            assertEquals("result of another photo", found - number(Uri.parse(first.outputUri)), app.originals.everywhere(second, setOf(number(Uri.parse(first.outputUri)))).map(::number).toSet())
+            app.importer.remove(listOf(second.id), found).join()
+            assertNull(app.db.photos().byId(second.id)); assertFalse(File(second.path).exists())
+            assertEquals("library removal alone keeps the gallery", name + ".jpg", text(uri, MediaStore.Images.Media.DISPLAY_NAME))
+        } finally { (copies.map { android.content.ContentUris.withAppendedId(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL), it) } + uri + other).forEach { app.contentResolver.delete(it, null, null) } }
+        Unit
+    }
+
+    @Test fun removingAPhotoThatStillWaitsWorks() = runBlocking {
+        val copy = File(app.filesDir, "test-${System.nanoTime()}.jpg").apply { writeBytes(byteArrayOf(1)) }
+        val id = app.db.photos().insert(Photo(sha256 = "wait-${System.nanoTime()}", path = copy.path, importedAt = 1))
+        app.importer.remove(listOf(id)).join()
+        assertNull(app.db.photos().byId(id)); assertFalse(copy.exists())
     }
 
     /** Uses a NASA portrait that the build downloads; skipped when it is not there. */

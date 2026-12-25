@@ -70,6 +70,9 @@ interface PhotoDao {
     suspend fun clearCancelledOutput(id: Long, revision: Int): Int
     @Query("UPDATE Photo SET state = 'Waiting', revision = revision + 1, progress = 0, error = NULL, outputUri = NULL, analysis = '', applied = '', edits = :edits, replaces = :replaces, style = :style, maxEdge = :maxEdge, strength = :strength WHERE id = :id AND state IN ('Failed', 'Cancelled', 'Ready') AND (state != 'Cancelled' OR outputUri IS NULL)")
     suspend fun requeue(id: Long, style: String, maxEdge: Int, strength: Int = 100, edits: String = "", replaces: String = ""): Int
+    /** Changes the look of a photo that is still in the queue; sliders set by hand stay. */
+    @Query("UPDATE Photo SET style = :style, strength = :strength WHERE id = :id AND state = 'Waiting' AND edits = ''")
+    suspend fun restyle(id: Long, style: String, strength: Int): Int
     @Query("UPDATE Photo SET state = 'Removing' WHERE id = :id AND state IN ('Ready', 'Failed', 'Cancelled') AND (state != 'Cancelled' OR outputUri IS NULL)")
     suspend fun beginRemove(id: Long): Int
     @Query("DELETE FROM Photo WHERE id = :id AND state = 'Removing'")

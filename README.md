@@ -1,13 +1,15 @@
 # RawFlow Mobile
 
-Android 12+ photo import, local enhancement, and export for Sony camera and phone images. Application ID: `com.davoyans.rawflow`. Version 0.5.2 is a development preview pending device verification.
+Android 12+ photo import, local enhancement, and export for Sony camera and phone images. Application ID: `com.davoyans.rawflow`. Version 0.5.3 is a development preview pending device verification.
 
 ## Features
 
 - Import JPEG and HEIF photos with Photo Picker, the document browser, or the Android share sheet. A source photo changes only when you choose to replace it.
 - SHA-256 deduplication, streamed private copies, a persisted pending-import journal, and a Room processing queue with an in-place migration from the original preview.
-- Responsive thumbnail grid, lazy memory-bounded preview decoding, EXIF orientation handling, filename search, status filters, sorting, enlarged original/output comparison, share/open, retry, and remove-from-library confirmation. Removing an entry retains camera originals and exported photos.
-- Optional local preference learning from Before/After feedback adjusts future correction strength for photos with similar brightness and the same style. It only reduces strength, can be reset, and does not retrain Gemma.
+- Responsive thumbnail grid, lazy memory-bounded preview decoding, EXIF orientation handling, filename search, status filters, sorting, enlarged original/output comparison, share/open, and retry. Grid or list view.
+- Select several photos with Select or a long press, or whole groups with one tap: all, not processed, processed, liked, disliked. Selected photos can be processed with one look, saved to a folder, shared or deleted together.
+- Deleting asks whether photos leave only RawFlow or the whole phone. The second choice moves the originals and all edited copies to the phone's trash after Android's own confirmation; it never deletes them permanently.
+- Optional local preference learning from 👍/👎 answers adjusts future correction strength for photos with similar brightness and the same style. It only reduces strength, can be reset, and does not retrain Gemma.
 - Manual editor with a live preview: 30 sliders for light, color, detail, face, animal and background, a draggable before/after divider, hold to see the original, pinch zoom, undo, and an overlay showing the areas the detector found.
 - Copy debug info (Settings, photo details, Face and Animal tabs): app version, phone, settings, actions, every detection step with its result and time, and all errors. It stays on the phone until copied and holds no picture content or location.
 - Looks (AI Auto, Portrait + Nature, Portrait, Nature, Animals, Bright, Vivid, Natural, Black and white) set those same sliders from what was measured in the photo, so every automatic change is visible and can be adjusted. The exported photo lists what was found and changed.

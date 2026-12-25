@@ -10,6 +10,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -51,7 +53,7 @@ class PhotoViewerTest {
         }
         compose.onNodeWithText("Reset").assertIsEnabled().performClick()
         compose.onNodeWithText("Zoom 100%").assertIsDisplayed()
-        val bottom = compose.onNodeWithText("Remove from library").performScrollTo()
+        val bottom = compose.onNodeWithText("Delete").performScrollTo()
         val rootBounds = compose.onRoot().getUnclippedBoundsInRoot()
         val actionBounds = bottom.getUnclippedBoundsInRoot()
         assertTrue("Bottom action should leave at least 48 dp for system controls", rootBounds.bottom - actionBounds.bottom >= 48.dp)
@@ -121,4 +123,46 @@ class PhotoViewerTest {
         compose.onNodeWithText("Stack 99").assertIsDisplayed()
     }
 
+    @Test fun groupsAreSelectedProcessedAndDeletedTogether() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val learning = LocalLearning(context)
+        fun photo(id: Long, state: String) = Photo(id = id, sha256 = "batch-$id", name = "Shot $id", path = "missing", importedAt = id, state = state,
+            outputUri = if (state == "Ready") "content://missing/$id" else null)
+        val photos = listOf(photo(1, "Ready"), photo(2, "Ready"), photo(3, "Ready"), photo(4, "Waiting"), photo(5, "Failed"))
+        learning.vote(photos[0], true); learning.vote(photos[1], false)
+        var deleted: Pair<List<Long>, Boolean>? = null; var processed: List<Long>? = null
+        compose.setContent {
+            MaterialTheme {
+                LibraryScreen(photos = photos, stacks = emptyList(), prefs = Preferences(), importing = ImportStatus(),
+                    cache = ThumbnailCache(context), gemma = GemmaStatus(), learning = learning,
+                    onImport = {}, onFiles = {}, onChange = {}, onCancel = {}, onRequeue = { _, _, _ -> },
+                    onCreateStack = { _, _, _, _ -> }, onCancelStack = {}, onRetryStack = {}, onRemoveStack = {}, onUndoStack = {}, onRedoStack = {},
+                    onShare = {}, onOpen = {}, onNotifications = {}, onResumeImports = {}, onRemove = {},
+                    onGemmaInstall = {}, onGemmaRemove = {}, onGemmaCancel = {}, onGemmaSuggest = {}, onGemmaDownload = {}, onGemmaFolder = {}, onGemmaDirect = {},
+                    batch = BatchActions(onProcess = { list, _, _ -> processed = list.map { it.id } }, onDelete = { list, phone -> deleted = list.map { it.id } to phone }))
+            }
+        }
+        fun pick(group: Pick, count: Int) {
+            compose.onNodeWithTag("pick-${group.name}").performScrollTo().performClick()
+            compose.onNodeWithText("Selected: $count").assertIsDisplayed()
+        }
+        try {
+            compose.onNodeWithText("Select").performClick()
+            pick(Pick.All, 5); pick(Pick.Processed, 3); pick(Pick.Liked, 1); pick(Pick.Disliked, 1)
+            compose.onNodeWithText("Delete").performScrollTo().performClick()
+            compose.onNodeWithText("From the whole phone").performClick()
+            compose.runOnIdle { org.junit.Assert.assertEquals(listOf(2L) to true, deleted) }
+            // A long press starts the selection as well, in the list view too.
+            val list = context.getSharedPreferences("rawflow_view", 0).getBoolean("list", false)
+            compose.onNodeWithTag("view-toggle").performScrollTo().performClick()
+            compose.onNodeWithTag("library-grid").performScrollToNode(androidx.compose.ui.test.hasText("Shot 1", substring = true))
+            compose.onNodeWithText("Shot 1").performTouchInput { longClick() }
+            compose.onNodeWithText("Selected: 1").assertIsDisplayed()
+            pick(Pick.Unprocessed, 2)
+            compose.onNodeWithText("Process").performClick()
+            compose.onNodeWithTag("process-confirm").performClick()
+            compose.runOnIdle { org.junit.Assert.assertEquals(setOf(4L, 5L), processed?.toSet()) }
+            context.getSharedPreferences("rawflow_view", 0).edit().putBoolean("list", list).commit()
+        } finally { learning.reset() }
+    }
 }
