@@ -102,6 +102,7 @@ private fun drawEdits(pixels: IntArray, width: Int, height: Int, layers: PhotoLa
     Bitmap.createBitmap(renderPreview(pixels, width, height, layers, edits), width, height, Bitmap.Config.ARGB_8888).asImageBitmap()
 
 private fun openWorkbench(photo: Photo, marks: String): Workbench {
+    DebugLog.add("editor", "opened photo ${photo.id} ${photo.displayName} ${photo.width}x${photo.height}, marked faces: ${marks.ifEmpty { "none" }}")
     val bitmap = boundedBitmap(ImageDecoder.createSource(File(photo.path)), PREVIEW_EDGE)
     val pixels = IntArray(bitmap.width * bitmap.height)
     bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
@@ -169,6 +170,12 @@ internal fun AppliedReport(photo: Photo) {
 }
 
 @Composable
+internal fun DebugButton() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    TextButton(onClick = { DebugLog.copy(context) }) { Text(stringResource(R.string.debug_copy)) }
+}
+
+@Composable
 internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: String, edits: String, replace: Boolean) -> Unit) {
     var failed by remember(photo.id) { mutableStateOf(false) }
     // Faces pointed out by hand, in the form they are stored.
@@ -179,7 +186,7 @@ internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: Str
     val bench by produceState<Workbench?>(null, photo.id, marks) {
         value = try { withContext(Dispatchers.IO) { openWorkbench(photo, marks) } }
         catch (e: CancellationException) { throw e }
-        catch (_: Exception) { failed = true; null }
+        catch (e: Exception) { DebugLog.error("editor", "opening photo ${photo.id}", e); failed = true; null }
         catch (_: OutOfMemoryError) { failed = true; null }
     }
     var edits by remember(photo.id) { mutableStateOf(Edits()) }
@@ -268,7 +275,7 @@ internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: Str
                 }
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     LOOKS.forEach { style ->
-                        AssistChip(onClick = { checkpoint(); look = style; glide(autoEdits(style, b.layers.scene)) },
+                        AssistChip(onClick = { DebugLog.add("editor", "look ${style.name}"); checkpoint(); look = style; glide(autoEdits(style, b.layers.scene)) },
                             label = { Text(stringResource(styleLabel(style.name)), fontWeight = if (look == style) FontWeight.Bold else FontWeight.Normal) },
                             colors = if (look == style) AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.primaryContainer) else AssistChipDefaults.assistChipColors())
                     }
@@ -284,12 +291,13 @@ internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: Str
                         else {
                             if (group == ToolGroup.Background && b.layers.background == null) Text(stringResource(R.string.whole_picture_hint), style = MaterialTheme.typography.bodySmall)
                             Tool.entries.filter { it.group == group }.forEach { tool ->
-                                ToolSlider(tool, edits[tool], onStart = { checkpoint(); motion?.cancel(); goal = null }, onChange = { edits = edits.with(tool, it) })
+                                ToolSlider(tool, edits[tool], onStart = { DebugLog.add("editor", "moving ${tool.name} from ${edits[tool]}"); checkpoint(); motion?.cancel(); goal = null }, onChange = { edits = edits.with(tool, it) })
                             }
                         }
                         if (group == ToolGroup.Face) OutlinedButton(onClick = { marking = !marking; compare = false; split = 0f }, modifier = Modifier.padding(top = 8.dp)) {
                             Text(stringResource(if (marking) R.string.mark_cancel else if (usable) R.string.mark_another else R.string.mark_face))
                         }
+                        if (group == ToolGroup.Face || group == ToolGroup.Animal) DebugButton()
                     }
                 }
             }

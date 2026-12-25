@@ -1,6 +1,6 @@
 # RawFlow Mobile
 
-Android 12+ photo import, local enhancement, and export for Sony camera and phone images. Application ID: `com.davoyans.rawflow`. Version 0.5.0 is a development preview pending device verification.
+Android 12+ photo import, local enhancement, and export for Sony camera and phone images. Application ID: `com.davoyans.rawflow`. Version 0.5.1 is a development preview pending device verification.
 
 ## Features
 
@@ -9,6 +9,7 @@ Android 12+ photo import, local enhancement, and export for Sony camera and phon
 - Responsive thumbnail grid, lazy memory-bounded preview decoding, EXIF orientation handling, filename search, status filters, sorting, enlarged original/output comparison, share/open, retry, and remove-from-library confirmation. Removing an entry retains camera originals and exported photos.
 - Optional local preference learning from Before/After feedback adjusts future correction strength for photos with similar brightness and the same style. It only reduces strength, can be reset, and does not retrain Gemma.
 - Manual editor with a live preview: 29 sliders for light, color, detail, face, animal and background, a draggable before/after divider, hold to see the original, pinch zoom, undo, and an overlay showing the areas the detector found.
+- Copy debug info (Settings, photo details, Face and Animal tabs): app version, phone, settings, actions, every detection step with its result and time, and all errors. It stays on the phone until copied and holds no picture content or location.
 - Looks (AI Auto, Portrait + Nature, Portrait, Nature, Animals, Bright, Vivid, Natural, Black and white) set those same sliders from what was measured in the photo, so every automatic change is visible and can be adjusted. The exported photo lists what was found and changed.
 - Cats, dogs, birds, horses and other animals are recognized on the phone. Their fur gets clearer instead of smoothed, dark fur opens up while black stays black, and colors and eyes get richer; people next to them keep their own treatment. The animal face is found by the same hand-written search as in Smart Cam; when it finds no face, only the body is improved.
 - Faces, eyes, lips, skin and the person's outline are found on the phone with bundled Google ML Kit models. The face gets light, smooth skin and bright eyes while the background separately gets vibrance, clarity and sharpness. Photos are not uploaded; the ML Kit library itself may send anonymous usage and performance statistics to Google.

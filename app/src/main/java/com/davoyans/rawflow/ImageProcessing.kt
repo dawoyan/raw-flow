@@ -48,6 +48,7 @@ class ImageProcessor {
             if (photo.replaces.isNotEmpty() && photo.width > 0) check(bitmap.width.toLong() * bitmap.height >= photo.width.toLong() * photo.height * 99 / 100) {
                 "This photo is too large to replace at full size. Save a copy instead."
             }
+            DebugLog.add("export", "photo ${photo.id} decoded ${bitmap.width}x${bitmap.height} of ${photo.width}x${photo.height}")
             checkpoint(12)
             val layers = analyzePhoto(bitmap, faceMarks(photo.edits))
             checkpoint(28)
@@ -57,6 +58,7 @@ class ImageProcessor {
             val effectiveStrength = if (manual != null) 100 else
                 learning?.strength(photo.style, scene.mean.toDouble(), photo.strength) ?: photo.strength.coerceIn(0, 100)
             val edits = manual ?: autoEdits(style, scene).scaled(effectiveStrength)
+            DebugLog.add("export", "style ${photo.style}, strength $effectiveStrength, ${if (manual != null) "by hand" else "automatic"}: ${edits.encode().ifEmpty { "no change" }}")
             checkpoint(30)
             if (!edits.isZero) PhotoRenderer(layers, edits, bitmap.width, bitmap.height).render(
                 read = { y, rows, into, offset -> bitmap.getPixels(into, offset, bitmap.width, 0, y, bitmap.width, rows) },
@@ -83,6 +85,7 @@ class ImageProcessor {
 internal fun carryMetadata(source: File, output: File, width: Int, height: Int, keepGps: Boolean, capturedAt: Long) {
     val jpeg = detectEncodedType(source) == "image/jpeg"
     val done = PhotoMetadata.transfer(source, if (jpeg) null else heifExif(source), output, width, height, keepGps)
+    DebugLog.add("metadata", if (done) "copied whole" else "no complete block, copying single fields")
     val sourceExif = runCatching { ExifInterface(source.path) }.getOrNull()
     val outputExif = ExifInterface(output.path)
     var changed = false

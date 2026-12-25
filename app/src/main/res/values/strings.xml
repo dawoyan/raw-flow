@@ -202,4 +202,6 @@
     <string name="mark_another">Mark another face</string>
     <string name="mark_cancel">Stop marking</string>
     <string name="mark_face_hint">Drag a circle over the face, from the hair to the chin.</string>
+    <string name="debug_copy">Copy debug info</string>
+    <string name="debug_copied">Debug info copied. Paste it into the chat.</string>
 </resources>

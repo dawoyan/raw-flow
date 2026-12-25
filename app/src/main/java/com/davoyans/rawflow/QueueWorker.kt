@@ -68,7 +68,9 @@ class QueueWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                 }
             }
             try {
+                DebugLog.add("save", "photo ${photo.id} ${photo.displayName}, version ${photo.revision}, ${if (photo.replaces.isEmpty()) "as copy" else "replacing the original"}")
                 val original = app.originals.find(photo)
+                DebugLog.add("save", if (original == null) "original not found in the gallery" else "original is ${original.folder}${original.name}")
                 // The gallery file has all metadata; Android removes the location from the copy an app receives.
                 var metadata: File? = null
                 if (original != null && app.originals.copyTo(original, full)) {
@@ -87,6 +89,7 @@ class QueueWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                     replaceOriginal(target, temp, metadata ?: File(photo.path))
                     keepTime(target, time)
                     // Never recorded before this point: a cancelled job deletes its recorded output, which must not be the original.
+                    DebugLog.add("save", "original replaced")
                     dao.complete(photo.id, photo.revision, target.toString(), processed.analysis, processed.applied)
                     continue
                 }
@@ -128,6 +131,7 @@ class QueueWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                     "Cannot publish output"
                 }
                 keepTime(destination, time)
+                DebugLog.add("save", "saved as $folder$name")
                 if (dao.complete(photo.id, photo.revision, destination.toString(), processed.analysis, processed.applied) == 0) throw CancelledPhoto()
             } catch (e: CancellationException) {
                 // System interruption preserves the reservation and private source for the next run.
@@ -144,6 +148,7 @@ class QueueWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                 deleteOutput(uri?.toString())
                 dao.clearCancelledOutput(photo.id, photo.revision)
             } catch (e: Exception) {
+                DebugLog.error("save", "photo ${photo.id}", e)
                 deleteOutput(uri?.toString())
                 if (dao.fail(photo.id, photo.revision, e.message ?: app.getString(R.string.processing_failed)) == 0) {
                     dao.clearCancelledOutput(photo.id, photo.revision)
@@ -205,7 +210,7 @@ class QueueWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         runCatching {
             val path = resolver.query(uri, arrayOf(MediaStore.Images.Media.DATA), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: return
             if (File(path).setLastModified(time)) android.media.MediaScannerConnection.scanFile(app, arrayOf(path), arrayOf("image/jpeg"), null)
-            else android.util.Log.w("RawFlow", "File time could not be kept")
+            else DebugLog.add("save", "file time could not be kept")
         }
     }
 

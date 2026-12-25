@@ -45,6 +45,7 @@ internal object AnimalFinder {
         val area = padded(face, .15f, picture)
         if (area.width() < 32 || area.height() < 32) return false
         val seen = labels(picture, area)
+        DebugLog.add("faces", "labels: ${seen.joinToString { "${it.text} ${(it.confidence * 100).toInt()}" }.ifEmpty { "none" }}")
         // Only a clear animal counts. A dark face or a pet held next to it must not cost a person their portrait.
         val kind = kindOf(seen)
         return kind != null && kind != AnimalKind.Other && seen.none { it.text.lowercase(Locale.US) in human }
