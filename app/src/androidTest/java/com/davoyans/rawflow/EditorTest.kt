@@ -116,6 +116,10 @@ class EditorTest {
         compose.onNodeWithText("Face").performClick()
         compose.onNodeWithTag("tool-SkinSmooth").assertDoesNotExist()
         compose.onNodeWithText("No face was found", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Copy debug info").performScrollTo().assertIsDisplayed()
+        val report = DebugLog.report(androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>() as RawFlowApp)
+        for (part in listOf("Version 0.", "faces: detector on", "scene:", "editor: opened photo 5")) assertTrue("$part missing in\n$report", part in report)
+        assertFalse(report, "FAILED" in report)
     }
 
     @Test fun closingWithChangesAsksFirst() {

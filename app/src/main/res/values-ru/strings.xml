@@ -204,4 +204,6 @@
     <string name="mark_another">Отметить ещё одно лицо</string>
     <string name="mark_cancel">Отменить отметку</string>
     <string name="mark_face_hint">Обведите лицо: проведите пальцем от волос до подбородка.</string>
+    <string name="debug_copy">Копировать отладочную информацию</string>
+    <string name="debug_copied">Информация скопирована. Вставьте её в чат.</string>
 </resources>

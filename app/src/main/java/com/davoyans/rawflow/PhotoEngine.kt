@@ -114,15 +114,42 @@ internal fun evenLight(pixels: IntArray, w: Int, h: Int): IntArray {
     }
 }
 
+/**
+ * The head of a standing person from the outline alone, as left, top, right, bottom fractions, or null when the shape has
+ * no clear head above shoulders. For faces that are too dark or hazy for the face detector.
+ */
+internal fun headFromOutline(person: FloatArray, w: Int, h: Int): FloatArray? {
+    val from = IntArray(h); val run = IntArray(h)
+    for (y in 0 until h) { var start = -1
+        for (x in 0..w) { val on = x < w && person[y * w + x] > 0.5f
+            if (on && start < 0) start = x else if (!on && start >= 0) { if (x - start > run[y]) { run[y] = x - start; from[y] = start }; start = -1 } } }
+    val top = (0 until h - 3).firstOrNull { y -> (0..2).all { run[y + it] >= max(2, w / 60) } } ?: return null
+    val widths = (top until h).map { run[it] }.filter { it > 0 }.sorted()
+    val body = widths[widths.size * 85 / 100]
+    val shoulders = (top until h).firstOrNull { run[it] >= body * 0.72f } ?: return null
+    val rows = top until shoulders
+    if (rows.count() < h / 40) return null
+    val upper = rows.take(max(3, rows.count() * 7 / 10))
+    val head = upper.map { run[it] }.sorted().let { it[it.size * 8 / 10] }
+    if (head > body * 0.62f || head < w / 40) return null
+    val tall = min(rows.count() * 0.88f, head * 1.45f)
+    if (tall < head * 0.8f) return null
+    val middle = upper.drop(upper.size / 4).map { from[it] + run[it] / 2f }.sorted().let { it[it.size / 2] }
+    // Without the hair on top and beside the face.
+    return floatArrayOf((middle - head * .42f) / w, (top + tall * .14f) / h, (middle + head * .42f) / w, (top + tall) / h)
+}
+
 /** A typical face inside a marked box, for when even a close look finds none. */
-internal fun typicalFace(mark: FloatArray): FaceShape {
+internal fun typicalFace(mark: FloatArray, guessed: Boolean = false): FaceShape {
     val w = mark[2] - mark[0]; val h = mark[3] - mark[1]
     fun ellipse(x: Float, y: Float, rx: Float, ry: Float) = FloatArray(48) {
         val angle = (it / 2) * 2 * Math.PI / 24
         if (it % 2 == 0) mark[0] + w * (x + rx * cos(angle).toFloat()) else mark[1] + h * (y + ry * sin(angle).toFloat())
     }
-    return FaceShape(ellipse(.5f, .5f, .47f, .5f), listOf(ellipse(.3f, .42f, .1f, .035f), ellipse(.7f, .42f, .1f, .035f)),
-        ellipse(.5f, .76f, .19f, .07f), emptyList(), listOf(ellipse(.3f, .33f, .14f, .025f), ellipse(.7f, .33f, .14f, .025f)))
+    val eyes = listOf(ellipse(.3f, .42f, .1f, .035f), ellipse(.7f, .42f, .1f, .035f))
+    val brows = listOf(ellipse(.3f, .33f, .14f, .025f), ellipse(.7f, .33f, .14f, .025f))
+    // When even the place of the face is a guess, the eyes are only spared from smoothing, not brightened.
+    return FaceShape(ellipse(.5f, .5f, .47f, .5f), if (guessed) emptyList() else eyes, ellipse(.5f, .76f, .19f, .07f), emptyList(), if (guessed) brows + eyes else brows)
 }
 
 /**

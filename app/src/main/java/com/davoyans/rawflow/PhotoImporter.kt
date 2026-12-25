@@ -90,9 +90,11 @@ class PhotoImporter(private val app: RawFlowApp) {
                             throw e
                         } catch (_: StorageFull) {
                             "storage"
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
+                            DebugLog.error("import", "$uri", e)
                             "failed"
                         }
+                        DebugLog.add("import", "result: $result")
                         report = report.copy(
                             done = report.done + 1,
                             added = report.added + if (result in listOf("added", "small")) 1 else 0,
@@ -188,6 +190,7 @@ class PhotoImporter(private val app: RawFlowApp) {
                     if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else 0L
                 } ?: 0L
             }.getOrDefault(0L)
+            DebugLog.add("import", "$name, $mime ${width}x$height, ${temp.length() / 1024} KB, date in photo ${exifTime > 0}, in gallery ${mediaTime > 0}")
             val captureTime = listOf(exifTime, mediaTime, timeFromName(name), fileTime(uri)).firstOrNull { it > 0 } ?: 0L
             val ext = if (mime == "image/jpeg") "jpg" else "heic"
             val dest = File(importDir, "$hash.$ext")

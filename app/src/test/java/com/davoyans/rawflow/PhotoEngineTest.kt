@@ -98,4 +98,16 @@ class PhotoEngineTest {
         assertEquals(applied, AppliedEdits.decode(applied.encode()))
         assertNull(AppliedEdits.decode(""))
     }
+
+    @Test fun headIsFoundFromTheOutlineOfAStandingPerson() {
+        val w = 200; val h = 300; val m = FloatArray(w * h)
+        fillPolygon(oval(.5f, .22f, .09f, .08f), w, h, m)                                       // head: 82..118, 42..90
+        fillPolygon(floatArrayOf(.46f, .28f, .54f, .28f, .54f, .36f, .46f, .36f), w, h, m)       // neck
+        fillPolygon(floatArrayOf(.3f, .36f, .7f, .36f, .72f, .99f, .28f, .99f), w, h, m)         // body
+        val head = requireNotNull(headFromOutline(m, w, h))
+        assertEquals(.5f, (head[0] + head[2]) / 2, .02f); assertTrue(head.joinToString(), head[1] in .14f..0.2f && head[3] in .27f..0.35f && head[2] - head[0] in .1f..0.2f)
+        val block = FloatArray(w * h); fillPolygon(floatArrayOf(.3f, .1f, .7f, .1f, .7f, .9f, .3f, .9f), w, h, block)
+        assertNull(headFromOutline(block, w, h)); assertNull(headFromOutline(FloatArray(w * h), w, h))
+        assertTrue(typicalFace(head, guessed = true).eyes.isEmpty())
+    }
 }

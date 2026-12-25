@@ -84,10 +84,11 @@ class MainActivity : ComponentActivity() {
     private class EditRequest(val photo: Photo, val style: String, val edits: String, val replace: Boolean)
     private var editRequest: EditRequest? = null
     private var replaceTarget: Uri? = null
-    private val photoAccess = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { editRequest?.let(::finishEdit) }
+    private val photoAccess = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { DebugLog.add("editor", "photo access: $it"); editRequest?.let(::finishEdit) }
     private val replaceAccess = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         val request = editRequest; val target = replaceTarget
         editRequest = null; replaceTarget = null
+        DebugLog.add("editor", "Android asked about replacing: ${if (result.resultCode == RESULT_OK) "allowed" else "declined"}")
         if (request != null) {
             if (result.resultCode == RESULT_OK && target != null) queueEdit(request, target.toString())
             else { Toast.makeText(this, R.string.copy_instead, Toast.LENGTH_LONG).show(); queueEdit(request, "") }
@@ -96,6 +97,7 @@ class MainActivity : ComponentActivity() {
 
     /** Reading the original gives the real file name, folder, time and location. Copies work without it, replacing does not. */
     private fun saveEdit(request: EditRequest) {
+        DebugLog.add("editor", "save ${if (request.replace) "replacing the original" else "a copy"} of photo ${request.photo.id}, ${request.style}: ${request.edits}")
         editRequest = request
         val asked = getPreferences(MODE_PRIVATE).getBoolean("askedPhotoAccess", false)
         if (app.originals.allowed || (asked && !request.replace)) finishEdit(request) else {
@@ -396,7 +398,7 @@ internal fun LibraryScreen(
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text("RawFlow", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Text(stringResource(R.string.library), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.library) + " · " + remember { DebugLog.version(context).substringBefore(' ') }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 TextButton(onClick = { settings = true }) { Text(stringResource(R.string.settings)) }
             }
@@ -736,6 +738,7 @@ internal fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences
                 if (!isStack && !photo.active && photo.state != "Removing") Button(onClick = onEdit, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                     enabled = photo.state != "Cancelled" || photo.outputUri == null) { Text(stringResource(R.string.edit_photo)) }
                 if (photo.state == "Ready") AppliedReport(photo)
+                DebugButton()
                 Text(stringResource(stateLabel(photo.state)), style = MaterialTheme.typography.titleMedium)
                 if (!isStack) Text(stringResource(R.string.style_setting) + ": " + stringResource(styleLabel(photo.style)))
                 if (photo.width > 0) Text("${photo.width} × ${photo.height}")
@@ -854,6 +857,8 @@ private fun SettingsDialog(prefs: Preferences, gemma: GemmaStatus, learning: Loc
         title = { Text(stringResource(R.string.settings)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("RawFlow " + remember { DebugLog.version(context) }, style = MaterialTheme.typography.bodySmall)
+                DebugButton()
                 StyleOptions(style, strength, { style = it }, { strength = it })
                 Spacer(Modifier.height(12.dp))
                 Text(stringResource(R.string.privacy_info), style = MaterialTheme.typography.bodySmall)
