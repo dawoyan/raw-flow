@@ -41,6 +41,8 @@ JDK 17, Android SDK platform 35. The Gradle wrapper uses 9.3.1.
 
 CI builds the debug APK, compiles the instrumentation tests and runs JVM tests. Device tests require a connected device/emulator. See [TESTING.md](TESTING.md) for the actual verification checklist.
 
+CI also runs Android lint. Import reads capture time from public EXIF date, subsecond and time-zone attributes; a missing time-zone offset is interpreted as UTC, as in the previous importer.
+
 The release APK remains signed by the machine's debug key, as in the existing preview, and is not a production-signed release. Use a persistent private signing key for stable upgrades and production distribution.
 
 ## Remaining limitations

@@ -20,7 +20,7 @@ jobs:
         with:
           cache-read-only: false
       - name: Build and run unit tests
-        run: ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest
+        run: ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:assembleDebugAndroidTest
       - uses: actions/upload-artifact@v4
         if: success()
         with:

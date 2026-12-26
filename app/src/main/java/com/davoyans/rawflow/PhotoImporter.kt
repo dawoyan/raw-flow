@@ -216,7 +216,12 @@ private fun inspectPhoto(file: File): PhotoInfo {
     }
     probe.recycle()
     require(width > 0 && height > 0) { "Invalid dimensions" }
-    val captureTime = runCatching { ExifInterface(file.path).dateTimeOriginal ?: 0L }.getOrDefault(0L)
+    val captureTime = runCatching {
+        val exif = ExifInterface(file.path)
+        parseExifCaptureTime(exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL),
+            exif.getAttribute(ExifInterface.TAG_SUBSEC_TIME_ORIGINAL),
+            exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL)) ?: 0L
+    }.getOrDefault(0L)
     return PhotoInfo(mime, width, height, captureTime)
 }
 
