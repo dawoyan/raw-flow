@@ -56,10 +56,14 @@ class ImageProcessor {
                 write = { y, rows, from -> bitmap.setPixels(from, 0, bitmap.width, 0, y, bitmap.width, rows) },
                 checkpoint = { y -> runBlocking { checkpoint(30 + (48L * y / bitmap.height).toInt()) } })
             checkpoint(80)
-            output.outputStream().use {
-                check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) { "JPEG encoding failed" }
-                it.fd.sync()
-            }
+            val finalBitmap = applyGeometry(bitmap, edits)
+            val outputWidth = finalBitmap.width; val outputHeight = finalBitmap.height
+            try {
+                output.outputStream().use {
+                    check(finalBitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) { "JPEG encoding failed" }
+                    it.fd.sync()
+                }
+            } finally { if (finalBitmap !== bitmap) finalBitmap.recycle() }
             // Copy only the documented camera fields. Never copy GPS or opaque metadata.
             val sourceExif = ExifInterface(file.path)
             val outputExif = ExifInterface(output.path)
@@ -69,7 +73,7 @@ class ImageProcessor {
             outputExif.saveAttributes()
             checkpoint(90)
             return ProcessedImage(listOf(scene.mean, scene.low, scene.high, scene.crushed, scene.clipped,
-                bitmap.width, bitmap.height, if (edits.isZero) 0 else 1, effectiveStrength).joinToString(","),
+                outputWidth, outputHeight, if (edits.isZero) 0 else 1, effectiveStrength).joinToString(","),
                 AppliedEdits(scene, resolveStyle(style, scene), edits).encode())
         } catch (e: OutOfMemoryError) {
             // Fails this photo with a message instead of closing the app.

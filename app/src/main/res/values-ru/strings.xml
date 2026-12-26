@@ -1,4 +1,7 @@
 <resources>
+    <string name="group_geometry">Кадр</string>
+    <string name="crop_amount">Обрезка от центра: %1$d%%</string>
+    <string name="straighten_amount">Выпрямление: %1$.1f°</string>
     <string name="app_name">RawFlow</string>
     <string name="library">Медиатека</string>
     <string name="settings">Настройки</string>

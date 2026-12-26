@@ -1,4 +1,7 @@
 <resources>
+    <string name="group_geometry">Կտրել</string>
+    <string name="crop_amount">Կենտրոնական կտրվածք՝ %1$d%%</string>
+    <string name="straighten_amount">Ուղղել՝ %1$.1f°</string>
     <string name="app_name">RawFlow</string>
     <string name="library">Լուսանկարների գրադարան</string>
     <string name="settings">Կարգավորումներ</string>

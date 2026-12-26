@@ -34,7 +34,7 @@ fun analyzeHistogram(histogram: IntArray): ImageStats {
     )
 }
 
-enum class ToolGroup { Light, Color, Detail, Face, Animal, Background }
+enum class ToolGroup { Light, Color, Detail, Face, Animal, Background, Geometry }
 
 /** Stored by position; add new kinds at the end. */
 enum class AnimalKind { Other, Cat, Dog, Bird, Horse }
@@ -52,16 +52,17 @@ enum class Tool(val group: ToolGroup, val min: Int = -100) {
 }
 
 /** An immutable set of slider positions. Zero values are never stored, so equal looks compare equal. */
-data class Edits(val values: Map<Tool, Int> = emptyMap()) {
-    val isZero: Boolean get() = values.isEmpty()
+data class Edits(val values: Map<Tool, Int> = emptyMap(), val crop: Int = 0, val straighten: Int = 0) {
+    val isZero: Boolean get() = values.isEmpty() && crop == 0 && straighten == 0
     operator fun get(tool: Tool): Int = values[tool] ?: 0
     fun amount(tool: Tool): Float = get(tool) / 100f
     fun with(tool: Tool, value: Int): Edits {
         val bounded = value.coerceIn(tool.min, 100)
-        return Edits(if (bounded == 0) values - tool else values + (tool to bounded))
+        return copy(values = if (bounded == 0) values - tool else values + (tool to bounded))
     }
-    fun scaled(percent: Int): Edits = Edits(values.mapValues { (it.value * percent.coerceIn(0, 100) / 100.0).roundToInt() }.filterValues { it != 0 })
-    fun encode(): String = Tool.entries.filter { it in values }.joinToString(";") { "${it.name}=${values[it]}" }
+    fun scaled(percent: Int): Edits = copy(values = values.mapValues { (it.value * percent.coerceIn(0, 100) / 100.0).roundToInt() }.filterValues { it != 0 })
+    fun encode(): String = (Tool.entries.filter { it in values }.map { "${it.name}=${values[it]}" } +
+        listOfNotNull(if (crop != 0) "Crop=$crop" else null, if (straighten != 0) "Straighten=$straighten" else null)).joinToString(";")
 
     companion object {
         fun of(vararg pairs: Pair<Tool, Int>): Edits = pairs.fold(Edits()) { edits, (tool, value) -> edits.with(tool, value) }
@@ -69,7 +70,11 @@ data class Edits(val values: Map<Tool, Int> = emptyMap()) {
         fun decode(text: String): Edits = text.split(";").fold(Edits()) { edits, part ->
             val tool = Tool.entries.firstOrNull { it.name == part.substringBefore("=") }
             val value = part.substringAfter("=", "").toIntOrNull()
-            if (tool == null || value == null) edits else edits.with(tool, value)
+            if (value == null) edits else when (part.substringBefore("=")) {
+                "Crop" -> edits.copy(crop = value.coerceIn(0, 80))
+                "Straighten" -> edits.copy(straighten = value.coerceIn(-100, 100))
+                else -> if (tool == null) edits else edits.with(tool, value)
+            }
         }
     }
 }

@@ -28,6 +28,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -59,6 +60,7 @@ private fun groupLabel(group: ToolGroup) = when (group) {
     ToolGroup.Face -> R.string.group_face
     ToolGroup.Animal -> R.string.group_animal
     ToolGroup.Background -> R.string.group_background
+    ToolGroup.Geometry -> R.string.group_geometry
 }
 
 private fun toolLabel(tool: Tool) = when (tool) {
@@ -98,8 +100,12 @@ private class Workbench(val pixels: IntArray, val width: Int, val height: Int, v
     val draft = IntArray(draftWidth * draftHeight) { pixels[(it / draftWidth * 2).coerceAtMost(height - 1) * width + (it % draftWidth * 2).coerceAtMost(width - 1)] }
 }
 
-private fun drawEdits(pixels: IntArray, width: Int, height: Int, layers: PhotoLayers, edits: Edits): ImageBitmap =
-    Bitmap.createBitmap(renderPreview(pixels, width, height, layers, edits), width, height, Bitmap.Config.ARGB_8888).asImageBitmap()
+private fun drawEdits(pixels: IntArray, width: Int, height: Int, layers: PhotoLayers, edits: Edits): ImageBitmap {
+    val base = Bitmap.createBitmap(renderPreview(pixels, width, height, layers, edits), width, height, Bitmap.Config.ARGB_8888)
+    val output = applyGeometry(base, edits)
+    if (output !== base) base.recycle()
+    return output.asImageBitmap()
+}
 
 private fun openWorkbench(photo: Photo): Workbench {
     val bitmap = boundedBitmap(ImageDecoder.createSource(File(photo.path)), PREVIEW_EDGE)
@@ -109,7 +115,8 @@ private fun openWorkbench(photo: Photo): Workbench {
 }
 
 private fun between(a: Edits, b: Edits, t: Float): Edits =
-    if (t >= 1f) b else Tool.entries.fold(Edits()) { e, tool -> e.with(tool, (a[tool] + (b[tool] - a[tool]) * t).roundToInt()) }
+    if (t >= 1f) b else Tool.entries.fold(Edits(crop = (a.crop + (b.crop - a.crop) * t).roundToInt(),
+        straighten = (a.straighten + (b.straighten - a.straighten) * t).roundToInt())) { e, tool -> e.with(tool, (a[tool] + (b[tool] - a[tool]) * t).roundToInt()) }
 
 /** Colours the areas the detector found: skin pink, eyes blue, lips red, animals orange, background green. */
 private fun areaPicture(layers: PhotoLayers): ImageBitmap {
@@ -194,6 +201,7 @@ internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: Str
     var goal by remember(photo.id) { mutableStateOf<Edits?>(null) }
     var motion by remember { mutableStateOf<Job?>(null) }
     var leaving by remember { mutableStateOf(false) }
+    var geometryDragging by remember { mutableStateOf(false) }
     val close: () -> Unit = { if (history.isEmpty()) onClose() else leaving = true }
     BackHandler(onBack = close)
 
@@ -242,8 +250,9 @@ internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: Str
                 CircularProgressIndicator()
                 Text(stringResource(R.string.editor_analyzing), color = Color.White, modifier = Modifier.padding(12.dp))
             } else {
-                val overlay = remember(b, areas) { if (areas) areaPicture(b.layers) else null }
-                ComparePicture(b.original, after, overlay, split = if (holding) 1f else split, onSplit = { split = it }, compare = compare, onHold = { holding = it })
+                val before = remember(b, edits.crop, edits.straighten) { applyGeometry(b.original.asAndroidBitmap(), edits).asImageBitmap() }
+                val overlay = remember(b, areas, edits.crop, edits.straighten) { if (areas) applyGeometry(areaPicture(b.layers).asAndroidBitmap(), edits).asImageBitmap() else null }
+                ComparePicture(before, after, overlay, split = if (holding) 1f else split, onSplit = { split = it }, compare = compare, onHold = { holding = it })
             }
         }
     }
@@ -258,7 +267,7 @@ internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: Str
                 }
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     LOOKS.forEach { style ->
-                        AssistChip(onClick = { checkpoint(); look = style; glide(autoEdits(style, b.layers.scene)) },
+                        AssistChip(onClick = { checkpoint(); look = style; glide(autoEdits(style, b.layers.scene).copy(crop = edits.crop, straighten = edits.straighten)) },
                             label = { Text(stringResource(styleLabel(style.name)), fontWeight = if (look == style) FontWeight.Bold else FontWeight.Normal) },
                             colors = if (look == style) AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.primaryContainer) else AssistChipDefaults.assistChipColors())
                     }
@@ -271,7 +280,13 @@ internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: Str
                     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp)) {
                         val usable = when (group) { ToolGroup.Face -> b.layers.scene.faces > 0; ToolGroup.Animal -> b.layers.scene.animals > 0; else -> true }
                         if (!usable) Text(stringResource(if (group == ToolGroup.Face) R.string.no_face_hint else R.string.no_animal_hint), style = MaterialTheme.typography.bodyMedium)
-                        else {
+                        else if (group == ToolGroup.Geometry) {
+                            Text(stringResource(R.string.crop_amount, edits.crop))
+                            Slider(value = edits.crop.toFloat(), valueRange = 0f..80f, onValueChange = { if (!geometryDragging) { checkpoint(); motion?.cancel(); goal = null; geometryDragging = true }; edits = edits.copy(crop = it.roundToInt()) }, onValueChangeFinished = { geometryDragging = false; saved = edits.encode() }, modifier = Modifier.testTag("crop-slider"))
+                            Text(stringResource(R.string.straighten_amount, edits.straighten * .15f))
+                            Slider(value = edits.straighten.toFloat(), valueRange = -100f..100f, onValueChange = { if (!geometryDragging) { checkpoint(); motion?.cancel(); goal = null; geometryDragging = true }; edits = edits.copy(straighten = it.roundToInt()) }, onValueChangeFinished = { geometryDragging = false; saved = edits.encode() }, modifier = Modifier.testTag("straighten-slider"))
+                            TextButton(onClick = { checkpoint(); motion?.cancel(); goal = null; edits = edits.copy(crop = 0, straighten = 0) }) { Text(stringResource(R.string.zoom_reset)) }
+                        } else {
                             if (group == ToolGroup.Background && b.layers.background == null) Text(stringResource(R.string.whole_picture_hint), style = MaterialTheme.typography.bodySmall)
                             Tool.entries.filter { it.group == group }.forEach { tool ->
                                 ToolSlider(tool, edits[tool], onStart = { checkpoint(); motion?.cancel(); goal = null }, onChange = { edits = edits.with(tool, it) })

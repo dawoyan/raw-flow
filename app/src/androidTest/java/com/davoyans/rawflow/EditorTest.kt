@@ -75,6 +75,17 @@ class EditorTest {
         compose.onNodeWithText("Undo").assertIsNotEnabled()
     }
 
+    @Test fun cropAndStraightenSaveWithUndo() {
+        open(360.dp, 640.dp)
+        compose.onNodeWithText("Crop").performScrollTo().performClick()
+        compose.onNodeWithTag("crop-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(25f) }
+        compose.onNodeWithTag("straighten-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(40f) }
+        compose.onNodeWithText("Save photo").performClick()
+        val edits = Edits.decode(requireNotNull(saved).second)
+        assertEquals(25, edits.crop); assertEquals(40, edits.straighten)
+        compose.onNodeWithText("Undo").assertIsEnabled()
+    }
+
     @Test fun lookMovesTheSlidersAndOriginalClearsThem() {
         open(360.dp, 640.dp)
         compose.onNodeWithText("Black and white").performScrollTo().performClick()

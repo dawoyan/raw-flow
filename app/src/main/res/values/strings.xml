@@ -1,4 +1,7 @@
 <resources>
+    <string name="group_geometry">Crop</string>
+    <string name="crop_amount">Centered crop: %1$d%%</string>
+    <string name="straighten_amount">Straighten: %1$.1f°</string>
     <string name="app_name">RawFlow</string>
     <string name="library">Photo library</string>
     <string name="settings">Settings</string>

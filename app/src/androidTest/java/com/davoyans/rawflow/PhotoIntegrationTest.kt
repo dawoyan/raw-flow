@@ -18,6 +18,33 @@ import java.io.File
 class PhotoIntegrationTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
+    @Test fun geometryExportMatchesPreviewAndKeepsOriginal() = runBlocking {
+        val source = File.createTempFile("geometry-source", ".jpg", context.cacheDir)
+        val output = File.createTempFile("geometry-output", ".jpg", context.cacheDir)
+        try {
+            val pixels = IntArray(320 * 240) { i -> Color.rgb((i % 320) * 200 / 320 + 20, (i / 320) * 200 / 240 + 20, 100) }
+            val input = Bitmap.createBitmap(pixels, 320, 240, Bitmap.Config.ARGB_8888)
+            source.outputStream().use { assertTrue(input.compress(Bitmap.CompressFormat.JPEG, 95, it)) }; input.recycle()
+            val originalBytes = source.readBytes()
+            val decoded = boundedBitmap(android.graphics.ImageDecoder.createSource(source), 1280)
+            val edits = Edits(crop = 20, straighten = 40)
+            val preview = applyGeometry(decoded, edits)
+            val photo = Photo(sha256 = "geometry", path = source.path, importedAt = 1, edits = edits.encode(), style = "Natural")
+            val result = ImageProcessor().process(photo, output) { }
+            val exported = requireNotNull(BitmapFactory.decodeFile(output.path))
+            try {
+                assertEquals(preview.width, exported.width); assertEquals(preview.height, exported.height)
+                assertEquals(preview.width, result.analysis.split(",")[5].toInt())
+                val a = IntArray(preview.width * preview.height); val b = IntArray(a.size)
+                preview.getPixels(a, 0, preview.width, 0, 0, preview.width, preview.height)
+                exported.getPixels(b, 0, exported.width, 0, 0, exported.width, exported.height)
+                val error = a.indices.sumOf { i -> listOf(0,8,16).sumOf { shift -> kotlin.math.abs((a[i] shr shift and 255) - (b[i] shr shift and 255)).toLong() } }.toDouble() / (a.size * 3)
+                assertTrue("Preview/export average RGB difference: $error", error < 8)
+                assertArrayEquals(originalBytes, source.readBytes())
+            } finally { if (preview !== decoded) preview.recycle(); decoded.recycle(); exported.recycle() }
+        } finally { source.delete(); output.delete() }
+    }
+
     @Test fun migratedCatalogPreservesPhotos() = runBlocking {
         val name = "migration-v1-test.db"
         context.deleteDatabase(name)
