@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
+import androidx.core.content.FileProvider
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
@@ -27,6 +28,7 @@ class PhotoImporter(private val app: RawFlowApp) {
     private val journal = app.getSharedPreferences("rawflow_import_journal", android.content.Context.MODE_PRIVATE)
     private val claimed = mutableSetOf<String>()
     private fun pending() = journal.getStringSet("uris", emptySet()).orEmpty().toSet()
+    private fun pendingPortraits() = journal.getStringSet("portrait_uris", emptySet()).orEmpty().toSet()
     private fun savePending(uris: Set<String>) { journal.edit().putStringSet("uris", uris).commit() }
     fun resumePending() {
         app.scope.launch {
@@ -37,12 +39,14 @@ class PhotoImporter(private val app: RawFlowApp) {
             }
         }
         val saved = pending().map(Uri::parse)
-        if (saved.isNotEmpty()) submit(saved)
+        val portraits = pendingPortraits()
+        submit(saved.filter { it.toString() !in portraits })
+        submit(saved.filter { it.toString() in portraits }, cleanPortrait = true)
     }
     private val dao get() = app.db.photos()
     private val importDir get() = File(app.filesDir, "imports").apply { mkdirs() }
 
-    fun submit(uris: List<Uri>) {
+    fun submit(uris: List<Uri>, cleanPortrait: Boolean = false) {
         if (uris.isEmpty()) return
         val selected = uris.distinct().filter { claimed.add(it.toString()) }
         if (selected.isEmpty()) return
@@ -51,7 +55,9 @@ class PhotoImporter(private val app: RawFlowApp) {
         selected.forEach { uri ->
             runCatching { resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         }
-        savePending(pending() + selected.map(Uri::toString))
+        val selectedStrings = selected.map(Uri::toString).toSet()
+        journal.edit().putStringSet("uris", pending() + selectedStrings)
+            .putStringSet("portrait_uris", if (cleanPortrait) pendingPortraits() + selectedStrings else pendingPortraits()).commit()
         app.scope.launch {
             mutex.withLock {
                 var report = ImportStatus(total = selected.size, running = true)
@@ -70,10 +76,14 @@ class PhotoImporter(private val app: RawFlowApp) {
                                 if (existing == null) {
                                     val info = runCatching { inspectPhoto(orphan) }.getOrNull() ?: continue
                                     val prefs = app.settings.values.value
+                                    val portrait = journal.getBoolean("portrait_hash_${orphan.nameWithoutExtension}", false)
                                     dao.insert(Photo(sha256 = orphan.nameWithoutExtension, path = orphan.path,
-                                        importedAt = orphan.lastModified(), name = "Recovered.${orphan.extension}",
+                                        importedAt = orphan.lastModified(), name = if (portrait) "Clean Portrait (recovered).${orphan.extension}" else "Recovered.${orphan.extension}",
                                         mime = info.mime, width = info.width, height = info.height, capturedAt = info.capturedAt,
-                                        style = prefs.style, maxEdge = prefs.maxEdge, strength = prefs.strength))
+                                        style = prefs.style, maxEdge = prefs.maxEdge, strength = prefs.strength,
+                                        state = if (portrait) "Ready" else "Waiting", progress = if (portrait) 100 else 0,
+                                        outputUri = if (portrait) privateImportUri(orphan).toString() else null))
+                                    if (portrait) journal.edit().remove("portrait_hash_${orphan.nameWithoutExtension}").commit()
                                 }
                             }
                         }
@@ -85,7 +95,7 @@ class PhotoImporter(private val app: RawFlowApp) {
                     for (uri in selected) {
                         val prefs = app.settings.values.value
                         val result = try {
-                            withContext(Dispatchers.IO) { importOne(uri, prefs) }
+                            withContext(Dispatchers.IO) { importOne(uri, prefs, cleanPortrait) }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: StorageFull) {
@@ -113,6 +123,7 @@ class PhotoImporter(private val app: RawFlowApp) {
                         }
                         if (result != "storage") {
                             savePending(pending() - uri.toString())
+                            journal.edit().putStringSet("portrait_uris", pendingPortraits() - uri.toString()).commit()
                             runCatching { resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
                         } else {
                             // Leave current and remaining URIs in the durable journal for a retry.
@@ -174,7 +185,9 @@ class PhotoImporter(private val app: RawFlowApp) {
         return 0
     }
 
-    private suspend fun importOne(uri: Uri, prefs: Preferences): String {
+    private fun privateImportUri(file: File): Uri = FileProvider.getUriForFile(app, "${app.packageName}.imports", file)
+
+    private suspend fun importOne(uri: Uri, prefs: Preferences, cleanPortrait: Boolean): String {
         val current = currentCoroutineContext()
         val type = resolver.getType(uri).orEmpty().lowercase(Locale.ROOT)
         var name = ""
@@ -197,6 +210,7 @@ class PhotoImporter(private val app: RawFlowApp) {
             if (dao.byHash(hash) != null) return "duplicate"
             val info = inspectPhoto(temp)
             val (mime, width, height, exifTime) = info
+            if (cleanPortrait) require(mime == "image/png") { "Clean Portrait must be lossless PNG" }
             val mediaTime = runCatching {
                 resolver.query(uri, arrayOf(MediaStore.Images.Media.DATE_TAKEN), null, null, null)?.use {
                     if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else 0L
@@ -206,13 +220,17 @@ class PhotoImporter(private val app: RawFlowApp) {
             val captureTime = listOf(exifTime, mediaTime, timeFromName(name), fileTime(uri)).firstOrNull { it > 0 } ?: 0L
             val ext = when (mime) { "image/jpeg" -> "jpg"; "image/png" -> "png"; else -> "heic" }
             val dest = File(importDir, "$hash.$ext")
+            if (cleanPortrait) check(journal.edit().putBoolean("portrait_hash_$hash", true).commit())
             if (!temp.renameTo(dest)) error("Cannot save imported photo")
             try {
                 val id = dao.insert(Photo(
                     sha256 = hash, path = dest.path, importedAt = System.currentTimeMillis(),
-                    name = name.ifBlank { "Image.$ext" }, mime = mime, width = width, height = height,
-                    capturedAt = captureTime, style = prefs.style, maxEdge = prefs.maxEdge, strength = prefs.strength
+                    name = if (cleanPortrait && !name.startsWith("Clean Portrait", ignoreCase = true)) "Clean Portrait ${name.ifBlank { "Image.$ext" }}" else name.ifBlank { "Image.$ext" }, mime = mime, width = width, height = height,
+                    capturedAt = captureTime, style = prefs.style, maxEdge = prefs.maxEdge, strength = prefs.strength,
+                    state = if (cleanPortrait) "Ready" else "Waiting", progress = if (cleanPortrait) 100 else 0,
+                    outputUri = if (cleanPortrait) privateImportUri(dest).toString() else null
                 ))
+                if (cleanPortrait) journal.edit().remove("portrait_hash_$hash").commit()
                 if (id == -1L) return "duplicate"
             } catch (e: Exception) {
                 // Keep the private file if a transaction may have succeeded; next import reconciles it.

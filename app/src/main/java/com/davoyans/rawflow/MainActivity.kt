@@ -341,13 +341,13 @@ class MainActivity : ComponentActivity() {
         if (uris.isNotEmpty()) {
             finishAfterShare = true
             observedShareImport = false
-            imports(uris)
+            imports(uris, cleanPortrait = intent.action == "com.davoyans.rawflow.action.IMPORT_CLEAN_PORTRAIT")
         }
     }
 
-    private fun imports(uris: List<Uri>) {
+    private fun imports(uris: List<Uri>, cleanPortrait: Boolean = false) {
         if (uris.isEmpty()) return
-        app.importer.submit(uris)
+        app.importer.submit(uris, cleanPortrait)
         // Import continues in application scope if the Activity is recreated.
         if (!getPreferences(MODE_PRIVATE).getBoolean("notificationPrompt", false)) {
             getPreferences(MODE_PRIVATE).edit().putBoolean("notificationPrompt", true).apply()
