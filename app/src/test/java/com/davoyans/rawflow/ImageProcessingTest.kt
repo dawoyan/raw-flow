@@ -85,6 +85,10 @@ class ImageProcessingTest {
         try {
             file.writeBytes(byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 0xe1.toByte()))
             assertEquals("image/jpeg", detectEncodedType(file))
+            file.writeBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))
+            assertEquals("image/png", detectEncodedType(file))
+            file.writeBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47))
+            assertNull(detectEncodedType(file))
             file.writeBytes(byteArrayOf(0,0,0,24) + "ftypheic".toByteArray() + byteArrayOf(0,0,0,0) + "mif1heic".toByteArray())
             assertEquals("image/heif", detectEncodedType(file))
             file.writeBytes(byteArrayOf(0,0,0,24) + "ftypavif".toByteArray() + byteArrayOf(0,0,0,0) + "mif1avif".toByteArray())

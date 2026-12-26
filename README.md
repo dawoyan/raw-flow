@@ -1,10 +1,10 @@
 # RawFlow Mobile
 
-Android 12+ photo import, local enhancement, and export for Sony camera and phone images. Application ID: `com.davoyans.rawflow`. Version 0.5.3 is a development preview pending device verification.
+Android 12+ photo import, local enhancement, and export for Sony camera and phone images. Application ID: `com.davoyans.rawflow`. Version 0.5.4 is a development preview pending device verification.
 
 ## Features
 
-- Import JPEG and HEIF photos with Photo Picker, the document browser, or the Android share sheet. A source photo changes only when you choose to replace it.
+- Import JPEG, HEIF and PNG photos with Photo Picker, the document browser, or the Android share sheet. Smart Cam can also send a saved Clean Portrait for automatic import. A source photo changes only when you choose to replace it.
 - SHA-256 deduplication, streamed private copies, a persisted pending-import journal, and a Room processing queue with an in-place migration from the original preview.
 - Responsive thumbnail grid, lazy memory-bounded preview decoding, EXIF orientation handling, filename search, status filters, sorting, enlarged original/output comparison, share/open, and retry. Grid or list view.
 - Select several photos with Select or a long press, or whole groups with one tap: all, not processed, processed, liked, disliked. Selected photos can be processed with one look, saved to a folder, shared or deleted together.

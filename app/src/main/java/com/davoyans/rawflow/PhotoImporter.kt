@@ -204,7 +204,7 @@ class PhotoImporter(private val app: RawFlowApp) {
             }.getOrDefault(0L)
             DebugLog.add("import", "$name, $mime ${width}x$height, ${temp.length() / 1024} KB, date in photo ${exifTime > 0}, in gallery ${mediaTime > 0}")
             val captureTime = listOf(exifTime, mediaTime, timeFromName(name), fileTime(uri)).firstOrNull { it > 0 } ?: 0L
-            val ext = if (mime == "image/jpeg") "jpg" else "heic"
+            val ext = when (mime) { "image/jpeg" -> "jpg"; "image/png" -> "png"; else -> "heic" }
             val dest = File(importDir, "$hash.$ext")
             if (!temp.renameTo(dest)) error("Cannot save imported photo")
             try {
@@ -240,7 +240,12 @@ private fun inspectPhoto(file: File): PhotoInfo {
     }
     probe.recycle()
     require(width > 0 && height > 0) { "Invalid dimensions" }
-    val captureTime = runCatching { ExifInterface(file.path).dateTimeOriginal ?: 0L }.getOrDefault(0L)
+    val captureTime = runCatching {
+        val exif = ExifInterface(file.path)
+        parseExifCaptureTime(exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL),
+            exif.getAttribute(ExifInterface.TAG_SUBSEC_TIME_ORIGINAL),
+            exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL)) ?: 0L
+    }.getOrDefault(0L)
     return PhotoInfo(mime, width, height, captureTime)
 }
 
@@ -253,6 +258,7 @@ fun detectEncodedType(file: File): String? = file.inputStream().use { stream ->
         if (n <= 0) break
         count += n
     }
+    if (count >= 8 && header.copyOfRange(0, 8).contentEquals(byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))) return@use "image/png"
     if (count >= 3 && header[0] == 0xff.toByte() && header[1] == 0xd8.toByte() && header[2] == 0xff.toByte()) return@use "image/jpeg"
     if (count >= 12 && String(header, 4, 4, Charsets.US_ASCII) == "ftyp") {
         val heif = setOf("heic", "heix", "hevc", "hevx", "mif1", "msf1", "heim", "heis")
