@@ -193,24 +193,24 @@ class MainActivity : ComponentActivity() {
 
     private fun receive(intent: Intent) {
         val streams = when (intent.action) {
-            Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND, "com.davoyans.rawflow.action.IMPORT_CLEAN_PORTRAIT" -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
             Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.toList().orEmpty()
             else -> emptyList()
         }
-        val clip = if (intent.action in listOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) {
+        val clip = if (intent.action in listOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE, "com.davoyans.rawflow.action.IMPORT_CLEAN_PORTRAIT")) {
             intent.clipData?.let { data -> (0 until data.itemCount).mapNotNull { data.getItemAt(it).uri } }.orEmpty()
         } else emptyList()
         val uris = (streams + clip).distinct()
         if (uris.isNotEmpty()) {
             finishAfterShare = true
             observedShareImport = false
-            imports(uris)
+            imports(uris, cleanPortrait = intent.action == "com.davoyans.rawflow.action.IMPORT_CLEAN_PORTRAIT")
         }
     }
 
-    private fun imports(uris: List<Uri>) {
+    private fun imports(uris: List<Uri>, cleanPortrait: Boolean = false) {
         if (uris.isEmpty()) return
-        app.importer.submit(uris)
+        app.importer.submit(uris, cleanPortrait)
         // Import continues in application scope if the Activity is recreated.
         if (!getPreferences(MODE_PRIVATE).getBoolean("notificationPrompt", false)) {
             getPreferences(MODE_PRIVATE).edit().putBoolean("notificationPrompt", true).apply()
@@ -500,7 +500,7 @@ private fun PhotoCard(photo: Photo, cache: ThumbnailCache, selecting: Boolean = 
         }
         Column(Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
             Text(photo.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-            val format = if (photo.mime == "image/jpeg") "JPEG" else "HEIF"
+            val format = when (photo.mime) { "image/jpeg" -> "JPEG"; "image/png" -> "PNG"; else -> "HEIF" }
             Text(if (photo.width > 0) "$format · ${photo.width} × ${photo.height}" else format,
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
