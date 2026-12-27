@@ -100,9 +100,11 @@ class PhotoImporter(private val app: RawFlowApp) {
                             throw e
                         } catch (_: StorageFull) {
                             "storage"
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
+                            DebugLog.error("import", "$uri", e)
                             "failed"
                         }
+                        DebugLog.add("import", "result: $result")
                         report = report.copy(
                             done = report.done + 1,
                             added = report.added + if (result in listOf("added", "small")) 1 else 0,
@@ -141,12 +143,24 @@ class PhotoImporter(private val app: RawFlowApp) {
         }
     }
 
-    fun remove(photo: Photo) {
-        app.scope.launch {
-            mutex.withLock {
-                withContext(Dispatchers.IO) {
-                    if (dao.beginRemove(photo.id) > 0) finishRemoval(photo)
+    /** Removes photos from the library, stopping their jobs first. [trashed]: what just went to the phone's trash, or null if the gallery stays as it is. */
+    fun remove(ids: List<Long>, trashed: Set<Long>? = null) = app.scope.launch {
+        mutex.withLock {
+            withContext(Dispatchers.IO) {
+                var cleaning = false
+                for (id in ids) {
+                    dao.cancel(id)
+                    val photo = dao.byId(id) ?: continue
+                    // A job may have finished while the phone asked for permission; its new copy has to go as well.
+                    if (trashed != null && photo.state == "Ready" && photo.replaces.isEmpty()) photo.outputUri?.let(Uri::parse)?.let { uri ->
+                        if (runCatching { android.content.ContentUris.parseId(uri) }.getOrNull() !in trashed) runCatching { resolver.delete(uri, null, null) }
+                    }
+                    // A stopped job first cleans up its unfinished output.
+                    var tries = 0
+                    while (dao.beginRemove(id) == 0 && tries++ < 50) { if (!cleaning) { cleaning = true; app.schedule() }; delay(200) }
+                    dao.byId(id)?.takeIf { it.state == "Removing" }?.let { finishRemoval(it) }
                 }
+                DebugLog.add("batch", "removed ${ids.size} from the library")
             }
         }
     }
@@ -160,6 +174,15 @@ class PhotoImporter(private val app: RawFlowApp) {
         }
         dao.finishRemove(photo.id)
         app.thumbnails.evict(photo.sha256)
+    }
+
+    /** Last resort for photos without any date, such as downloads: when the file was last changed. */
+    private fun fileTime(uri: Uri): Long {
+        for ((column, unit) in listOf(android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED to 1L, MediaStore.Images.Media.DATE_MODIFIED to 1000L)) {
+            val time = runCatching { resolver.query(uri, arrayOf(column), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) * unit else 0L } ?: 0L }.getOrDefault(0L)
+            if (time > 0) return time
+        }
+        return 0
     }
 
     private fun privateImportUri(file: File): Uri = FileProvider.getUriForFile(app, "${app.packageName}.imports", file)
@@ -193,7 +216,8 @@ class PhotoImporter(private val app: RawFlowApp) {
                     if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else 0L
                 } ?: 0L
             }.getOrDefault(0L)
-            val captureTime = listOf(exifTime, mediaTime).firstOrNull { it > 0 } ?: 0L
+            DebugLog.add("import", "$name, $mime ${width}x$height, ${temp.length() / 1024} KB, date in photo ${exifTime > 0}, in gallery ${mediaTime > 0}")
+            val captureTime = listOf(exifTime, mediaTime, timeFromName(name), fileTime(uri)).firstOrNull { it > 0 } ?: 0L
             val ext = when (mime) { "image/jpeg" -> "jpg"; "image/png" -> "png"; else -> "heic" }
             val dest = File(importDir, "$hash.$ext")
             if (cleanPortrait) check(journal.edit().putBoolean("portrait_hash_$hash", true).commit())

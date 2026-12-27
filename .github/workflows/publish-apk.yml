@@ -1,0 +1,82 @@
+name: Publish APK to the apk-downloads branch
+on:
+  push:
+    branches: [apk-build]
+permissions:
+  contents: read
+jobs:
+  build:
+    needs: device
+    if: ${{ !cancelled() && needs.device.result != 'failure' }}
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ANDROID_USER_HOME: /home/runner/rawflow-android
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      # The same signing key for every build here, so one version installs over the last.
+      - uses: actions/cache@v4
+        with:
+          path: /home/runner/rawflow-android/debug.keystore
+          key: rawflow-debug-key-2
+      - name: Make the key the first time
+        run: |
+          mkdir -p "$ANDROID_USER_HOME"
+          test -f "$ANDROID_USER_HOME/debug.keystore" || keytool -genkeypair -keystore "$ANDROID_USER_HOME/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10950 -dname "CN=Android Debug,O=Android,C=US"
+      - name: Test and build
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - name: Push APK
+        run: |
+          version=$(sed -n 's/.*versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
+          name="raw-flow-$version-github-debug.apk"
+          size=$(stat -c %s app/build/outputs/apk/debug/app-debug.apk)
+          echo "$name $size bytes"
+          test "$size" -lt 100000000
+          sha256sum app/build/outputs/apk/debug/app-debug.apk
+          $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)/apksigner verify --print-certs app/build/outputs/apk/debug/app-debug.apk | head -3
+          want=$(keytool -list -v -keystore "$ANDROID_USER_HOME/debug.keystore" -storepass android | sed -n 's/.*SHA256: //p' | head -1 | tr -d ':' | tr 'A-F' 'a-f')
+          echo "saved key $want"
+          $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)/apksigner verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -q "$want"
+          echo "signed with the saved key"
+          if [ -f .no-publish ]; then exit 0; fi
+          git fetch origin apk-downloads
+          git worktree add ../apk FETCH_HEAD
+          cp app/build/outputs/apk/debug/app-debug.apk "../apk/$name"
+          cd ../apk
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$name"
+          git commit -m "Add RawFlow $version debug APK built on GitHub"
+          git push origin HEAD:apk-downloads
+  device:
+    if: ${{ !contains(github.event.head_commit.message, '[tests passed]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Public domain NASA portrait for the face test
+        run: |
+          mkdir -p app/src/androidTest/assets
+          curl -fsSL -o app/src/androidTest/assets/portrait.png https://raw.githubusercontent.com/scikit-image/scikit-image/v0.22.0/skimage/data/astronaut.png
+      - name: Tests on an Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: ./gradlew --no-daemon :app:connectedDebugAndroidTest || (python3 -c "import glob,re;[print(m[:600]) for f in glob.glob('app/build/outputs/androidTest-results/connected/**/*.xml',recursive=True) for m in re.findall(r'<testcase name=.*?</testcase>',open(f).read(),re.S) if '<failure' in m]"; exit 1)

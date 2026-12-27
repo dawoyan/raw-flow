@@ -26,15 +26,18 @@ class LocalLearning(context: Context) {
     private fun bucket(style: String, mean: Double) = "${Style.from(style).name}_${brightnessGroup(mean)}"
     private fun voteKey(photo: Photo) = "vote_${photo.sha256}_${photo.revision}"
     @Synchronized fun vote(photo: Photo, preferAfter: Boolean) {
-        val stats = photo.analysis.split(",")
-        val mean = stats.firstOrNull()?.toDoubleOrNull()?.takeIf { it in 0.0..255.0 } ?: return
-        if (stats.getOrNull(7) != "1") return
-        val key = bucket(photo.style, mean)
         val voteKey = voteKey(photo)
         val previous = prefs.getString(voteKey, null)
         val choice = if (preferAfter) "after" else "before"
         if (previous == choice) return
         val editor = prefs.edit()
+        val stats = photo.analysis.split(",")
+        val mean = stats.firstOrNull()?.toDoubleOrNull()?.takeIf { it in 0.0..255.0 }
+        // Every result can be liked or disliked, but only automatic corrections teach something.
+        if (mean == null || stats.getOrNull(7) != "1") {
+            editor.putString(voteKey, choice).apply(); _revision.value++; return
+        }
+        val key = bucket(photo.style, mean)
         if (previous != null) {
             val oldKey = "${key}_$previous"
             editor.putInt(oldKey, (prefs.getInt(oldKey, 0) - 1).coerceAtLeast(0))

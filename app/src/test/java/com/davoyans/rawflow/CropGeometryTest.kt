@@ -21,5 +21,11 @@ class CropGeometryTest {
         assertEquals(edits.copy(values = emptyMap()), edits.with(Tool.Exposure, 0))
         assertFalse(edits.isZero)
     }
+    @Test fun faceMarkMapsFromCroppedPreviewToOriginal() {
+        val mark = markToOriginal(floatArrayOf(0f, 0f, 1f, 1f), 400, 300, Edits(crop = 50))
+        assertArrayEquals(floatArrayOf(.25f, .25f, .75f, .75f), mark, .001f)
+        val centered = markToOriginal(floatArrayOf(.5f, .5f, .5f, .5f), 400, 300, Edits(straighten = 100))
+        assertArrayEquals(floatArrayOf(.5f, .5f, .5f, .5f), centered, .001f)
+    }
     @Test fun unchangedImageKeepsItsDimensions() { assertEquals(400 to 300, cropSize(400,300,0,0)) }
 }

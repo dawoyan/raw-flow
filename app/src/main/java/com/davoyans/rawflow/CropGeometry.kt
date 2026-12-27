@@ -29,3 +29,17 @@ internal fun applyGeometry(source: Bitmap, edits: Edits): Bitmap {
     canvas.drawBitmap(source, -source.width / 2f, -source.height / 2f, Paint(Paint.FILTER_BITMAP_FLAG))
     return result
 }
+
+/** Convert a rectangle drawn on the transformed preview back to original image coordinates. */
+internal fun markToOriginal(box: FloatArray, width: Int, height: Int, edits: Edits): FloatArray {
+    require(box.size == 4)
+    val (outWidth, outHeight) = cropSize(width, height, edits.crop, edits.straighten)
+    val angle = Math.toRadians(-edits.straighten.coerceIn(-100, 100) * 0.15)
+    val c = cos(angle); val s = sin(angle)
+    val points = listOf(box[0] to box[1], box[2] to box[1], box[0] to box[3], box[2] to box[3]).map { (x, y) ->
+        val dx = (x - 0.5) * outWidth; val dy = (y - 0.5) * outHeight
+        ((dx * c - dy * s) / width + 0.5).toFloat().coerceIn(0f, 1f) to
+            ((dx * s + dy * c) / height + 0.5).toFloat().coerceIn(0f, 1f)
+    }
+    return floatArrayOf(points.minOf { it.first }, points.minOf { it.second }, points.maxOf { it.first }, points.maxOf { it.second })
+}

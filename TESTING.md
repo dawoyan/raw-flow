@@ -47,3 +47,21 @@ Instrumented tests:
 - [ ] Real cats, dogs and birds: the animal is recognized, "AI areas" covers it in orange, and the eyes are roughly right.
 - [ ] A person holding a pet: the person keeps smooth skin, the pet gets clear fur, and neither is taken for the other.
 - [ ] A black animal stays black; a photo without animals shows the hint on the Animal tab.
+
+## 0.5.0 additions still to check on a phone
+
+- [ ] A dark face in front of a window is found; if not, "Mark the face yourself" works.
+- [ ] Replace original: the system asks once, the gallery keeps date, place and position; declining saves a copy.
+- [ ] The copy appears next to the original with `_RF` in its name.
+
+## 0.5.2 additions still to check on a phone
+
+- [ ] Backlit face at a window: brown eyes stay brown, sockets are not blue, and "Clear haze" removes the milky look without darkening the face.
+- [ ] Real blue and green eyes keep their color with the Eyes slider at 100.
+
+## 0.5.3 additions still to check on a phone
+
+- [ ] Long press or Select, then each group (not processed, processed, liked, disliked) selects the right photos; "Only selected" shows them.
+- [ ] Delete "From the whole phone": Android asks once, original and `_RF` copies are in the trash, unrelated photos stay. Declining deletes nothing.
+- [ ] Export to a folder and share with 20+ photos; process 20+ photos with one look.
+- [ ] The selection bar fits in Armenian and Russian, upright and sideways.

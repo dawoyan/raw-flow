@@ -79,6 +79,7 @@ private fun toolLabel(tool: Tool) = when (tool) {
     Tool.Noise -> R.string.tool_noise
     Tool.Vignette -> R.string.tool_vignette
     Tool.FaceLight -> R.string.tool_face_light
+    Tool.FaceHaze -> R.string.tool_face_haze
     Tool.SkinSmooth -> R.string.tool_skin_smooth
     Tool.SkinTone -> R.string.tool_skin_tone
     Tool.Eyes -> R.string.tool_eyes
@@ -95,7 +96,7 @@ private fun toolLabel(tool: Tool) = when (tool) {
     Tool.BackBlur -> R.string.tool_back_blur
 }
 
-private class Workbench(val pixels: IntArray, val width: Int, val height: Int, val layers: PhotoLayers, val original: ImageBitmap) {
+private class Workbench(val marks: String, val pixels: IntArray, val width: Int, val height: Int, val layers: PhotoLayers, val original: ImageBitmap) {
     val draftWidth = (width / 2).coerceAtLeast(1); val draftHeight = (height / 2).coerceAtLeast(1)
     val draft = IntArray(draftWidth * draftHeight) { pixels[(it / draftWidth * 2).coerceAtMost(height - 1) * width + (it % draftWidth * 2).coerceAtMost(width - 1)] }
 }
@@ -107,11 +108,12 @@ private fun drawEdits(pixels: IntArray, width: Int, height: Int, layers: PhotoLa
     return output.asImageBitmap()
 }
 
-private fun openWorkbench(photo: Photo): Workbench {
+private fun openWorkbench(photo: Photo, marks: String): Workbench {
+    DebugLog.add("editor", "opened photo ${photo.id} ${photo.displayName} ${photo.width}x${photo.height}, marked faces: ${marks.ifEmpty { "none" }}")
     val bitmap = boundedBitmap(ImageDecoder.createSource(File(photo.path)), PREVIEW_EDGE)
     val pixels = IntArray(bitmap.width * bitmap.height)
     bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-    return Workbench(pixels, bitmap.width, bitmap.height, analyzePhoto(bitmap), bitmap.asImageBitmap())
+    return Workbench(marks, pixels, bitmap.width, bitmap.height, analyzePhoto(bitmap, faceMarks(marks)), bitmap.asImageBitmap())
 }
 
 private fun between(a: Edits, b: Edits, t: Float): Edits =
@@ -176,12 +178,23 @@ internal fun AppliedReport(photo: Photo) {
 }
 
 @Composable
-internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: String, edits: String) -> Unit) {
+internal fun DebugButton() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    TextButton(onClick = { DebugLog.copy(context) }) { Text(stringResource(R.string.debug_copy)) }
+}
+
+@Composable
+internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: String, edits: String, replace: Boolean) -> Unit) {
     var failed by remember(photo.id) { mutableStateOf(false) }
-    val bench by produceState<Workbench?>(null, photo.id) {
-        value = try { withContext(Dispatchers.IO) { openWorkbench(photo) } }
+    // Faces pointed out by hand, in the form they are stored.
+    var marks by rememberSaveable(photo.id) { mutableStateOf(withFaceMarks("", faceMarks(photo.edits))) }
+    var marking by remember(photo.id) { mutableStateOf(false) }
+    var newFace by remember(photo.id) { mutableStateOf(false) }
+    var asking by remember { mutableStateOf(false) }
+    val bench by produceState<Workbench?>(null, photo.id, marks) {
+        value = try { withContext(Dispatchers.IO) { openWorkbench(photo, marks) } }
         catch (e: CancellationException) { throw e }
-        catch (_: Exception) { failed = true; null }
+        catch (e: Exception) { DebugLog.error("editor", "opening photo ${photo.id}", e); failed = true; null }
         catch (_: OutOfMemoryError) { failed = true; null }
     }
     var edits by remember(photo.id) { mutableStateOf(Edits()) }
@@ -221,11 +234,14 @@ internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: Str
         val b = bench ?: return@LaunchedEffect
         look = Style.from(savedLook.ifEmpty { photo.style }).let { if (it == Style.Original) Style.Auto else it }
         val previous = AppliedEdits.decode(photo.applied)
+        val scene = b.layers.scene
         edits = when {
+            newFace -> { checkpoint(); newFace = false; goal = null; autoEdits(look, scene) }
             saved.isNotEmpty() -> Edits.decode(saved)
             photo.edits.isNotEmpty() -> Edits.decode(photo.edits)
-            previous != null -> previous.edits
-            else -> autoEdits(look, b.layers.scene)
+            // Older versions missed faces; then their automatic values are not worth keeping.
+            previous != null && previous.scene.faces == scene.faces && previous.scene.animals == scene.animals -> previous.edits
+            else -> autoEdits(look, scene)
         }
         group = if (b.layers.scene.faces > 0) ToolGroup.Face else if (b.layers.scene.animals > 0) ToolGroup.Animal else ToolGroup.Light
         var slow = false
@@ -256,7 +272,9 @@ internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: Str
             } else {
                 val before = remember(b, edits.crop, edits.straighten) { applyGeometry(b.original.asAndroidBitmap(), edits).asImageBitmap() }
                 val overlay = remember(b, areas, edits.crop, edits.straighten) { if (areas) applyGeometry(areaPicture(b.layers).asAndroidBitmap(), edits).asImageBitmap() else null }
-                ComparePicture(before, after, overlay, split = if (holding) 1f else split, onSplit = { split = it }, compare = compare, onHold = { holding = it })
+                ComparePicture(before, after, overlay, split = if (holding) 1f else split, onSplit = { split = it }, compare = compare, onHold = { holding = it },
+                    onMark = if (!marking) null else { box -> marking = false; newFace = true; marks = withFaceMarks(marks, listOf(markToOriginal(box, b.width, b.height, edits))) })
+                if (b.marks != marks) CircularProgressIndicator()
             }
         }
     }
@@ -264,14 +282,14 @@ internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: Str
         Column(area) {
             if (b != null) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(sceneText(b.layers.scene), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Text(if (marking) stringResource(R.string.mark_face_hint) else if (b.marks != marks) stringResource(R.string.editor_analyzing) else sceneText(b.layers.scene), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                     FilterChip(selected = compare, onClick = { compare = !compare; split = if (compare) 0.5f else 0f }, label = { Text(stringResource(R.string.compare)) })
                     Spacer(Modifier.width(6.dp))
                     FilterChip(selected = areas, onClick = { areas = !areas }, label = { Text(stringResource(R.string.show_areas)) })
                 }
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     LOOKS.forEach { style ->
-                        AssistChip(onClick = { checkpoint(); look = style; glide(autoEdits(style, b.layers.scene).copy(crop = edits.crop, straighten = edits.straighten)) },
+                        AssistChip(onClick = { DebugLog.add("editor", "look ${style.name}"); checkpoint(); look = style; glide(autoEdits(style, b.layers.scene).copy(crop = edits.crop, straighten = edits.straighten)) },
                             label = { Text(stringResource(styleLabel(style.name)), fontWeight = if (look == style) FontWeight.Bold else FontWeight.Normal) },
                             colors = if (look == style) AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.primaryContainer) else AssistChipDefaults.assistChipColors())
                     }
@@ -293,9 +311,13 @@ internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: Str
                         } else {
                             if (group == ToolGroup.Background && b.layers.background == null) Text(stringResource(R.string.whole_picture_hint), style = MaterialTheme.typography.bodySmall)
                             Tool.entries.filter { it.group == group }.forEach { tool ->
-                                ToolSlider(tool, edits[tool], onStart = { checkpoint(); motion?.cancel(); goal = null }, onChange = { edits = edits.with(tool, it) })
+                                ToolSlider(tool, edits[tool], onStart = { DebugLog.add("editor", "moving ${tool.name} from ${edits[tool]}"); checkpoint(); motion?.cancel(); goal = null }, onChange = { edits = edits.with(tool, it) })
                             }
                         }
+                        if (group == ToolGroup.Face) OutlinedButton(onClick = { marking = !marking; compare = false; split = 0f }, modifier = Modifier.padding(top = 8.dp)) {
+                            Text(stringResource(if (marking) R.string.mark_cancel else if (usable) R.string.mark_another else R.string.mark_face))
+                        }
+                        if (group == ToolGroup.Face || group == ToolGroup.Animal) DebugButton()
                     }
                 }
             }
@@ -312,7 +334,7 @@ internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: Str
                 TextButton(onClick = { future.lastOrNull()?.let { (style, next) -> future = future.dropLast(1); history = (history + (look to (goal ?: edits))).takeLast(40); look = style; glide(next) } }, enabled = future.isNotEmpty()) {
                     Text(stringResource(R.string.redo))
                 }
-                Button(onClick = { motion?.cancel(); onSave(look.name, (goal ?: edits).encode().ifEmpty { NO_EDITS }) }, enabled = rendered != null) {
+                Button(onClick = { asking = true }, enabled = rendered != null && b?.marks == marks) {
                     Text(stringResource(R.string.save_photo))
                 }
             }
@@ -326,6 +348,14 @@ internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: Str
                 }
             }
         }
+    }
+    if (asking) {
+        val canReplace = photo.mime == "image/jpeg"
+        fun save(replace: Boolean) { asking = false; motion?.cancel(); onSave(look.name, withFaceMarks((goal ?: edits).encode().ifEmpty { NO_EDITS }, faceMarks(marks)), replace) }
+        AlertDialog(onDismissRequest = { asking = false }, title = { Text(stringResource(R.string.replace_question)) },
+            text = { Text(stringResource(if (canReplace) R.string.replace_info else R.string.replace_jpeg_only, editedName(photo.displayName.takeIf { it.substringBeforeLast('.').toLongOrNull() == null } ?: "IMG_1234.jpg", 0))) },
+            confirmButton = { TextButton(onClick = { save(false) }) { Text(stringResource(R.string.save_copy)) } },
+            dismissButton = { if (canReplace) TextButton(onClick = { save(true) }) { Text(stringResource(R.string.replace_original), color = MaterialTheme.colorScheme.error) } })
     }
     if (leaving) AlertDialog(onDismissRequest = { leaving = false }, text = { Text(stringResource(R.string.discard_question)) },
         confirmButton = { TextButton(onClick = { leaving = false; onClose() }) { Text(stringResource(R.string.discard)) } },
@@ -350,13 +380,34 @@ private fun ToolSlider(tool: Tool, value: Int, onStart: () -> Unit, onChange: (I
 
 /** Left of the divider is the original, right of it the edited photo. Pinch to zoom; hold to see the original. */
 @Composable
-private fun ComparePicture(before: ImageBitmap, after: ImageBitmap, overlay: ImageBitmap?, split: Float, onSplit: (Float) -> Unit, compare: Boolean, onHold: (Boolean) -> Unit) {
+private fun ComparePicture(before: ImageBitmap, after: ImageBitmap, overlay: ImageBitmap?, split: Float, onSplit: (Float) -> Unit, compare: Boolean, onHold: (Boolean) -> Unit,
+                           onMark: ((FloatArray) -> Unit)? = null) {
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     val moveSplit by rememberUpdatedState(onSplit); val hold by rememberUpdatedState(onHold)
-    val gestures = Modifier.pointerInput(compare) {
+    val mark by rememberUpdatedState(onMark)
+    var from by remember { mutableStateOf<Offset?>(null) }
+    var to by remember { mutableStateOf(Offset.Zero) }
+    val gestures = Modifier.pointerInput(compare, onMark != null) {
+        /** A point of the screen as fraction of the photo, whatever the zoom. */
+        fun onPhoto(p: Offset): Offset {
+            val x = (p.x - size.width / 2f - pan.x) / zoom; val y = (p.y - size.height / 2f - pan.y) / zoom
+            val fit = minOf(size.width / before.width.toFloat(), size.height / before.height.toFloat())
+            return Offset((x / (before.width * fit) + 0.5f).coerceIn(0f, 1f), (y / (before.height * fit) + 0.5f).coerceIn(0f, 1f))
+        }
         awaitEachGesture {
-            awaitFirstDown()
+            val down = awaitFirstDown()
+            if (mark != null) {
+                down.consume(); from = down.position; to = down.position
+                do {
+                    val event = awaitPointerEvent()
+                    event.changes.firstOrNull { it.pressed }?.let { to = it.position }
+                    event.changes.forEach { it.consume() }
+                } while (event.changes.any { it.pressed })
+                val a = onPhoto(from ?: down.position); val b = onPhoto(to); from = null
+                if (kotlin.math.abs(a.x - b.x) > 0.02f && kotlin.math.abs(a.y - b.y) > 0.015f) mark?.invoke(floatArrayOf(minOf(a.x, b.x), minOf(a.y, b.y), maxOf(a.x, b.x), maxOf(a.y, b.y)))
+                return@awaitEachGesture
+            }
             var fingers = 1
             if (!compare && zoom <= 1f) hold(true)
             try {
@@ -393,6 +444,10 @@ private fun ComparePicture(before: ImageBitmap, after: ImageBitmap, overlay: Ima
             Tag(stringResource(R.string.before), Modifier.align(Alignment.TopStart))
         }
         if (compare) Tag(stringResource(R.string.after), Modifier.align(Alignment.TopEnd))
+        from?.let { start -> Canvas(Modifier.fillMaxSize()) {
+            drawOval(Color(0xFFFFB77D), Offset(minOf(start.x, to.x), minOf(start.y, to.y)), androidx.compose.ui.geometry.Size(kotlin.math.abs(start.x - to.x), kotlin.math.abs(start.y - to.y)),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
+        } }
     }
 }
 

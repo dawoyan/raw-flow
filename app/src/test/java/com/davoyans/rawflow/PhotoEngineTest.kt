@@ -98,4 +98,57 @@ class PhotoEngineTest {
         assertEquals(applied, AppliedEdits.decode(applied.encode()))
         assertNull(AppliedEdits.decode(""))
     }
+
+    @Test fun headIsFoundFromTheOutlineOfAStandingPerson() {
+        val w = 200; val h = 300; val m = FloatArray(w * h)
+        fillPolygon(oval(.5f, .22f, .09f, .08f), w, h, m)                                       // head: 82..118, 42..90
+        fillPolygon(floatArrayOf(.46f, .28f, .54f, .28f, .54f, .36f, .46f, .36f), w, h, m)       // neck
+        fillPolygon(floatArrayOf(.3f, .36f, .7f, .36f, .72f, .99f, .28f, .99f), w, h, m)         // body
+        val head = requireNotNull(headFromOutline(m, w, h))
+        assertEquals(.5f, (head[0] + head[2]) / 2, .02f); assertTrue(head.joinToString(), head[1] in .14f..0.2f && head[3] in .27f..0.35f && head[2] - head[0] in .1f..0.2f)
+        val block = FloatArray(w * h); fillPolygon(floatArrayOf(.3f, .1f, .7f, .1f, .7f, .9f, .3f, .9f), w, h, block)
+        assertNull(headFromOutline(block, w, h)); assertNull(headFromOutline(FloatArray(w * h), w, h))
+        assertTrue(typicalFace(head, guessed = true).eyes.isEmpty())
+    }
+
+    @Test fun eyesGetLightAndClarityButKeepTheirColour() {
+        // How far the colour channels are apart; light may bring them closer, never further.
+        fun parts(p: IntArray, x: Int, y: Int) = listOf(16, 8, 0).map { s -> area(p, x, y, 2).map { (it ushr s and 255).toDouble() }.average() }
+        val x = (.42 * w).toInt(); val y = (.42 * h).toInt()
+        for (color in listOf(rgb(80, 82, 100), rgb(90, 62, 45), rgb(150, 148, 146), rgb(70, 95, 70))) {
+            val photo = IntArray(w * h) { i -> if (kotlin.math.abs(i % w - x) < 14 && kotlin.math.abs(i / w - y) < 8) color else pixels[i] }
+            val out = renderPreview(photo, w, h, PhotoLayers(photo, w, h, listOf(face), person), Edits.of(Tool.Eyes to 100))
+            val before = parts(photo, x, y); val after = parts(out, x, y)
+            assertTrue(area(out, x, y, 2).map(::luma).average() > area(photo, x, y, 2).map(::luma).average() + 5)
+            assertTrue("${Integer.toHexString(color)} $before -> $after", after.max() - after.min() <= before.max() - before.min() + 2.0)
+            assertEquals("same hue", before.indexOf(before.max()), after.indexOf(after.max()))
+        }
+    }
+
+    @Test fun blueHazeFromAWindowIsRemovedWithoutMakingTheFaceBlue() {
+        val hazy = IntArray(w * h) { i -> val p = pixels[i]
+            if (person[i] > 0f) { val hair = i / w < h * 3 / 10
+                fun c(s: Int, veil: Int): Int = (if (hair) 12 else (p ushr s) and 255) * 3 / 4 + veil
+                rgb(c(16, 48), c(8, 52), c(0, 80)) } else p }
+        val l = PhotoLayers(hazy, w, h, listOf(face), person)
+        assertTrue("${l.scene}", l.scene.faceVeil > 40)
+        val edits = autoEdits(Style.Auto, l.scene); assertTrue(edits[Tool.FaceHaze] > 0)
+        val out = renderPreview(hazy, w, h, l, Edits.of(Tool.FaceHaze to 80))
+        fun blue(p: IntArray) = area(p, 120, 45, 3).map { (it and 255) - (it ushr 16 and 255) }.average()
+        assertTrue("${blue(hazy)} -> ${blue(out)}", blue(out) < blue(hazy) * 0.6)
+        assertEquals(field(hazy).map(::luma).average(), field(out).map(::luma).average(), 1.0)
+        assertEquals("a clear photo needs none", 0, autoEdits(Style.Auto, layers.scene.copy(faceVeil = 20))[Tool.FaceHaze])
+    }
+
+    @Test fun blueTintInSocketsGoesButRealBlueEyesStay() {
+        val x = (.42 * w).toInt(); val y = (.42 * h).toInt()
+        fun photo(socket: Int) = IntArray(w * h) { i -> val dx = i % w - x; val dy = i / w - y
+            if (dx * dx + dy * dy * 3 < 60) rgb(70, 90, 130) else if (kotlin.math.abs(dx) < 24 && kotlin.math.abs(dy) < 14) socket else pixels[i] }
+        fun blue(p: IntArray) = area(p, x, y, 2).map { (it and 255) - (it ushr 16 and 255) }.average()
+        val edits = autoEdits(Style.Auto, layers.scene)
+        val tinted = photo(rgb(52, 54, 78)); val brown = photo(rgb(62, 44, 36))
+        fun after(p: IntArray) = renderPreview(p, w, h, PhotoLayers(p, w, h, listOf(face), person), edits)
+        assertTrue("tinted ${blue(tinted)} -> ${blue(after(tinted))}", blue(after(tinted)) < blue(tinted) * 0.75)
+        assertTrue("real ${blue(brown)} -> ${blue(after(brown))}", blue(after(brown)) > blue(brown) * 0.8)
+    }
 }
