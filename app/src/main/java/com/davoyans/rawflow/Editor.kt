@@ -187,6 +187,7 @@ internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: Str
     var edits by remember(photo.id) { mutableStateOf(Edits()) }
     var look by remember(photo.id) { mutableStateOf(Style.Auto) }
     var history by remember(photo.id) { mutableStateOf(emptyList<Pair<Style, Edits>>()) }
+    var future by remember(photo.id) { mutableStateOf(emptyList<Pair<Style, Edits>>()) }
     var group by remember { mutableStateOf(ToolGroup.Light) }
     var compare by remember { mutableStateOf(false) }
     var areas by remember { mutableStateOf(false) }
@@ -205,7 +206,10 @@ internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: Str
     val close: () -> Unit = { if (history.isEmpty()) onClose() else leaving = true }
     BackHandler(onBack = close)
 
-    fun checkpoint() { history = (history + (look to (goal ?: edits))).takeLast(40) }
+    fun checkpoint() {
+        history = (history + (look to (goal ?: edits))).takeLast(40)
+        future = emptyList()
+    }
     /** The sliders visibly travel to the new positions and the photo follows them. */
     fun glide(target: Edits) {
         motion?.cancel()
@@ -302,8 +306,11 @@ internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: Str
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = close) { Text(stringResource(R.string.close)) }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = { history.lastOrNull()?.let { (style, old) -> history = history.dropLast(1); look = style; glide(old) } }, enabled = history.isNotEmpty()) {
+                TextButton(onClick = { history.lastOrNull()?.let { (style, old) -> history = history.dropLast(1); future = (future + (look to (goal ?: edits))).takeLast(40); look = style; glide(old) } }, enabled = history.isNotEmpty()) {
                     Text(stringResource(R.string.undo))
+                }
+                TextButton(onClick = { future.lastOrNull()?.let { (style, next) -> future = future.dropLast(1); history = (history + (look to (goal ?: edits))).takeLast(40); look = style; glide(next) } }, enabled = future.isNotEmpty()) {
+                    Text(stringResource(R.string.redo))
                 }
                 Button(onClick = { motion?.cancel(); onSave(look.name, (goal ?: edits).encode().ifEmpty { NO_EDITS }) }, enabled = rendered != null) {
                     Text(stringResource(R.string.save_photo))

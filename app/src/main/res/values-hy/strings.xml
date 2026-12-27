@@ -165,6 +165,7 @@
     <string name="found_background">ֆոն՝ %1$d%%</string>
     <string name="report_auto">ԱԲ ոճ՝ %1$s</string>
     <string name="report_manual">Ձեռքով խմբագրված՝ %1$s</string>
+    <string name="redo">Կրկնել</string>
     <string name="undo">Հետարկել</string>
     <string name="save_photo">Պահպանել</string>
     <string name="editor_analyzing">Փնտրում ենք դեմքերը, աչքերը և ֆոնը…</string>

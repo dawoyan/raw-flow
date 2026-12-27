@@ -165,6 +165,7 @@
     <string name="found_background">фон %1$d%%</string>
     <string name="report_auto">Стиль ИИ: %1$s</string>
     <string name="report_manual">Ручная правка: %1$s</string>
+    <string name="redo">Повторить</string>
     <string name="undo">Отменить</string>
     <string name="save_photo">Сохранить фото</string>
     <string name="editor_analyzing">Поиск лиц, глаз и фона…</string>

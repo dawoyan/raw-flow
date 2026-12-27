@@ -165,6 +165,7 @@
     <string name="found_background">background %1$d%%</string>
     <string name="report_auto">AI look: %1$s</string>
     <string name="report_manual">Edited by hand: %1$s</string>
+    <string name="redo">Redo</string>
     <string name="undo">Undo</string>
     <string name="save_photo">Save photo</string>
     <string name="editor_analyzing">Finding faces, eyes and background…</string>
