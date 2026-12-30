@@ -158,6 +158,7 @@ internal fun typicalFace(mark: FloatArray, guessed: Boolean = false): FaceShape 
  */
 class PhotoLayers(private val pixels: IntArray, val w: Int, val h: Int, faces: List<FaceShape>, personMask: FloatArray?,
                   animals: List<AnimalShape> = emptyList(), extraEyes: List<FloatArray> = emptyList(), genericAreas: List<DetectedArea> = emptyList(), teethAreas: List<DetectedArea> = emptyList()) {
+    val faceShapes = faces
     val detectedAreas: List<DetectedArea> = faces.flatMap { shape ->
         listOfNotNull(polygonArea(DetectedAreaKind.Face, shape.oval)) + shape.eyes.mapNotNull { polygonArea(DetectedAreaKind.Eyes, it) }
     } + animals.mapNotNull { animal ->
@@ -363,7 +364,8 @@ internal fun adjustedSubjectMask(mask: FloatArray, w: Int, h: Int, amount: Int):
  * Applies slider positions. The preview and the full-size export use this same code, so what is dragged is what is saved.
  * [read] fills rows of original pixels; [write] receives finished rows, always after those rows were read.
  */
-class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val width: Int, private val height: Int) {
+internal class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val width: Int, private val height: Int,
+                    private val blemishPatches: List<BlemishDetector.Patch> = emptyList()) {
     private val e = Tool.entries.associateWith(edits::amount)
     private fun v(tool: Tool) = e.getValue(tool)
     private val exposure = v(Tool.Exposure) * 2f; private val contrast = v(Tool.Contrast)
@@ -387,6 +389,7 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
     private val usesGain = areas.any { it.density != 0 && (it.exposure != 0 || it.highlights != 0 || it.shadows != 0 || it.warmth != 0 || it.tint != 0 || it.dehaze != 0) } || gradient?.exposure != null && gradient.exposure != 0 || exposure != 0f || highlights != 0f || shadows != 0f || whites != 0f || blacks != 0f || warmth != 0f || tint != 0f || vignette != 0f ||
         faceLight != 0f || eyePower != 0f || backLight != 0f || animalLight != 0f || animalEyes != 0f || haze != 0f
     private val whiteBalance = edits.whiteBalance
+    private val blemish = v(Tool.Blemish)
     private fun balanced(c: Float, gain: Float) = if (whiteBalance.isNeutral) c else toGamma(toLinear(c) * gain)
     private val skinTargets = layers.skinColor?.let { color ->
         val r = balanced(color[0], whiteBalance.red); val g = balanced(color[1], whiteBalance.green); val b = balanced(color[2], whiteBalance.blue)
@@ -463,9 +466,17 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
             for (x in 0 until width) { var s = 0f; for (k in kernel.indices) s += kernel[k] * column[(x + k - sharpRadius).coerceIn(0, width - 1)]; softRow[x] = s }
         }
         val cy = (y + 0.5f) / height * 2 - 1
+        val py = (y + .5f) / height
+        val rowPatches = if (blemish > 0f) blemishPatches.filter { py >= it.top && py <= it.bottom } else emptyList()
         for (x in 0 until width) {
             val p = source[o + x]
             var r = (p ushr 16 and 255) / 255f; var g = (p ushr 8 and 255) / 255f; var b = (p and 255) / 255f
+            val px = (x + .5f) / width
+            var drSpot = 0f; var dgSpot = 0f; var dbSpot = 0f
+            for (patch in rowPatches) if (px >= patch.left && px <= patch.right) {
+                drSpot += patch.change(px, py, 0) * blemish; dgSpot += patch.change(px, py, 1) * blemish; dbSpot += patch.change(px, py, 2) * blemish
+            }
+            r = (r + drSpot).coerceIn(0f, 1f); g = (g + dgSpot).coerceIn(0f, 1f); b = (b + dbSpot).coerceIn(0f, 1f)
             if (!whiteBalance.isNeutral) {
                 r = toGamma(toLinear(r) * whiteBalance.red)
                 g = toGamma(toLinear(g) * whiteBalance.green)
@@ -511,12 +522,12 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
             if (noise > 0f) {
                 val limit = noise * 0.09f
                 fun calm(c: Float, s: Float): Float { val d = c - s; return s + d * step(0f, limit, abs(d)) }
-                r = calm(r, balanced(at(layers.smooth[0], x), whiteBalance.red)); g = calm(g, balanced(at(layers.smooth[1], x), whiteBalance.green)); b = calm(b, balanced(at(layers.smooth[2], x), whiteBalance.blue))
+                r = calm(r, balanced((at(layers.smooth[0], x) + drSpot).coerceIn(0f, 1f), whiteBalance.red)); g = calm(g, balanced((at(layers.smooth[1], x) + dgSpot).coerceIn(0f, 1f), whiteBalance.green)); b = calm(b, balanced((at(layers.smooth[2], x) + dbSpot).coerceIn(0f, 1f), whiteBalance.blue))
             }
             if (skinSmooth > 0f && skin > 0.004f && layers.skinSmooth != null) {
                 // Keep part of the pores so skin looks soft, not plastic.
                 val k = skin * skinSmooth * 0.86f
-                r += (balanced(at(layers.skinSmooth[0], x), whiteBalance.red) - r) * k; g += (balanced(at(layers.skinSmooth[1], x), whiteBalance.green) - g) * k; b += (balanced(at(layers.skinSmooth[2], x), whiteBalance.blue) - b) * k
+                r += (balanced((at(layers.skinSmooth[0], x) + drSpot).coerceIn(0f, 1f), whiteBalance.red) - r) * k; g += (balanced((at(layers.skinSmooth[1], x) + dgSpot).coerceIn(0f, 1f), whiteBalance.green) - g) * k; b += (balanced((at(layers.skinSmooth[2], x) + dbSpot).coerceIn(0f, 1f), whiteBalance.blue) - b) * k
             }
             if (backBlur > 0f && back > 0.004f) {
                 val near = min(1f, backBlur * 2.5f) * back; val far = max(0f, backBlur - 0.35f) / 0.65f
@@ -650,9 +661,9 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
 }
 
 /** Whole-picture rendering for the live preview. */
-fun renderPreview(pixels: IntArray, width: Int, height: Int, layers: PhotoLayers, edits: Edits): IntArray {
+internal fun renderPreview(pixels: IntArray, width: Int, height: Int, layers: PhotoLayers, edits: Edits, blemishPatches: List<BlemishDetector.Patch> = emptyList()): IntArray {
     val out = IntArray(pixels.size)
-    PhotoRenderer(layers, edits, width, height).render(
+    PhotoRenderer(layers, edits, width, height, blemishPatches).render(
         read = { y, rows, into, offset -> System.arraycopy(pixels, y * width, into, offset, rows * width) },
         write = { y, rows, from -> System.arraycopy(from, 0, out, y * width, rows * width) })
     return out

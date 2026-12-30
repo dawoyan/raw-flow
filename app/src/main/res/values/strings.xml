@@ -291,4 +291,5 @@
     <string name="white_balance_auto">Auto</string>
     <string name="white_balance_reset">Reset</string>
     <string name="white_balance_no_face">No usable face found for white balance.</string>
+    <string name="tool_blemish">Remove pimples</string>
 </resources>

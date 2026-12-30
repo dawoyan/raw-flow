@@ -50,7 +50,7 @@ enum class Tool(val group: ToolGroup, val min: Int = -100) {
     AnimalFur(ToolGroup.Animal, 0), AnimalLight(ToolGroup.Animal), AnimalColor(ToolGroup.Animal), AnimalEyes(ToolGroup.Animal, 0),
     BackVibrance(ToolGroup.Background), BackSaturation(ToolGroup.Background), BackLight(ToolGroup.Background),
     BackClarity(ToolGroup.Background), BackSharpness(ToolGroup.Background, 0), BackBlur(ToolGroup.Background, 0),
-    Teeth(ToolGroup.Face, 0);
+    Teeth(ToolGroup.Face, 0), Blemish(ToolGroup.Face, 0);
 }
 
 /** Linear-light channel gains, relative to the camera white balance. */

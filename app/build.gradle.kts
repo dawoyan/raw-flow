@@ -11,8 +11,8 @@ android {
         applicationId = "com.davoyans.rawflow"
         minSdk = 31
         targetSdk = 35
-        versionCode = 36
-        versionName = "0.5.13"
+        versionCode = 37
+        versionName = "0.5.14"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -25,6 +25,12 @@ android {
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     } }
     buildFeatures { compose = true }
+    providers.gradleProperty("rawflowPrivateFixtures").orNull?.let { sourceSets.getByName("androidTest").assets.srcDir(it) }
+    testOptions.managedDevices.localDevices.maybeCreate("rawflowTest").apply {
+        device = "Pixel 2"
+        apiLevel = 34
+        systemImageSource = "google"
+    }
     // Compressed inside the APK: about half the download, and below GitHub's 100 MB limit for one file.
     packaging { jniLibs { useLegacyPackaging = true }; dex { useLegacyPackaging = true } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

@@ -1,5 +1,11 @@
 # Codex changelog
 
+## Unreleased — opt-in pimple removal
+
+- Added the Remove pimples slider, default off. A face/eye-guided detector analyses original-resolution face crops on demand, finds small red spots, and retains normalized color-difference tiles for preview and export. It avoids guessed faces and preserves the source file.
+- Synthetic tests pass for the red spot, mole, red line, zero strength and strip rendering. A Gradle-managed Android 14 emulator exercised the original-crop/detection path on eight private JPEG copies, finding regions in the designated portrait. Separately, manually positioned crops were inspected locally at full resolution; no private photos are committed or bundled in the app.
+- UNVERIFIED: visual quality of the Android-rendered exports, phone performance, and identical face detection after process restart. Local JVM checks used manually estimated eye positions, not the Android detector's exact landmarks. Optional private emulator assets require the `rawflowPrivateFixtures` Gradle property.
+
 ## Unreleased — tonal controls
 
 - Replaced Shadows, Highlights, Whites and Blacks with luminance-dependent stop curves, using an interpolated lookup table. Local shadow/highlight adjustments share those curves. Positive shadow lift moderates color strength.

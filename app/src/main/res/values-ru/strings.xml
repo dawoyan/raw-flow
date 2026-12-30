@@ -293,4 +293,5 @@
     <string name="white_balance_auto">Авто</string>
     <string name="white_balance_reset">Сбросить</string>
     <string name="white_balance_no_face">Не найдено подходящее лицо для баланса белого.</string>
+    <string name="tool_blemish">Убрать прыщи</string>
 </resources>

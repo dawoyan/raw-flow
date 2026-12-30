@@ -60,7 +60,8 @@ class ImageProcessor {
             val edits = manual ?: autoEdits(style, scene).scaled(effectiveStrength).let { learning?.applySpecific(photo.style, scene.mean.toDouble(), it) ?: it }
             DebugLog.add("export", "style ${photo.style}, strength $effectiveStrength, ${if (manual != null) "by hand" else "automatic"}: ${edits.encode().ifEmpty { "no change" }}")
             checkpoint(30)
-            if (!edits.isZero) PhotoRenderer(layers, edits, bitmap.width, bitmap.height).render(
+            val blemishes = if (edits[Tool.Blemish] > 0) BlemishProcessing.analyze(photo, photo.edits, edits) else emptyList()
+            if (!edits.isZero) PhotoRenderer(layers, edits, bitmap.width, bitmap.height, blemishes).render(
                 read = { y, rows, into, offset -> bitmap.getPixels(into, offset, bitmap.width, 0, y, bitmap.width, rows) },
                 write = { y, rows, from -> bitmap.setPixels(from, 0, bitmap.width, 0, y, bitmap.width, rows) },
                 checkpoint = { y -> runBlocking { checkpoint(30 + (48L * y / bitmap.height).toInt()) } })

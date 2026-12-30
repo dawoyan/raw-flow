@@ -102,6 +102,8 @@ The side branch can already select several photos and process them with one look
 
 ## 4. Local editing and retouching
 
+- [ ] Remove pimples is implemented as an opt-in face slider. Synthetic tests and an emulator fixture pass; Android export appearance and phone performance remain UNVERIFIED.
+
 - [ ] **Subject mask that can be corrected (partly).** Android shows AI areas, but they cannot be painted or erased. Mac: `Analysis/SubjectVision.swift`, `Imaging/SubjectMaskRenderer.swift`
 - [ ] Separate light, contrast, color and texture for the selected subject.
 - [ ] **NEW: Edit the AI areas (partly)** *(new on 28 December, not built on the Mac yet)*. Android already has an AI areas overlay, marking a face by hand and rejecting a wrong face. Mac: `Core/PhotoArea.swift`, `Analysis/AreaDetector.swift`, `RawFlowUI/AreaOverlay.swift`

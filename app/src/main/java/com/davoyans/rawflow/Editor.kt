@@ -89,6 +89,7 @@ private fun toolLabel(tool: Tool) = when (tool) {
     Tool.Eyes -> R.string.tool_eyes
     Tool.Lips -> R.string.tool_lips
     Tool.Teeth -> R.string.area_teeth
+    Tool.Blemish -> R.string.tool_blemish
     Tool.AnimalFur -> R.string.tool_animal_fur
     Tool.AnimalLight -> R.string.tool_animal_light
     Tool.AnimalColor -> R.string.tool_animal_color
@@ -106,8 +107,8 @@ private class Workbench(val marks: String, val suppressed: List<DetectedArea>, v
     val draft = IntArray(draftWidth * draftHeight) { pixels[(it / draftWidth * 2).coerceAtMost(height - 1) * width + (it % draftWidth * 2).coerceAtMost(width - 1)] }
 }
 
-private fun drawEdits(pixels: IntArray, width: Int, height: Int, layers: PhotoLayers, edits: Edits): ImageBitmap {
-    val base = Bitmap.createBitmap(renderPreview(pixels, width, height, layers, edits), width, height, Bitmap.Config.ARGB_8888)
+private fun drawEdits(pixels: IntArray, width: Int, height: Int, layers: PhotoLayers, edits: Edits, blemishes: List<BlemishDetector.Patch> = emptyList()): ImageBitmap {
+    val base = Bitmap.createBitmap(renderPreview(pixels, width, height, layers, edits, blemishes), width, height, Bitmap.Config.ARGB_8888)
     val output = applyGeometry(base, edits)
     if (output !== base) base.recycle()
     return output.asImageBitmap()
@@ -270,11 +271,12 @@ internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: Str
         var slow = false
         snapshotFlow { edits }.conflate().collect { current ->
             saved = current.encode().ifEmpty { NO_EDITS }; savedLook = look.name
+            val blemishes = if (current[Tool.Blemish] > 0) withContext(Dispatchers.IO) { BlemishProcessing.analyze(photo, marks, current) } else emptyList()
             // On a slow phone a half-size picture follows the finger and the sharp one appears when the slider rests.
-            if (slow) rendered = withContext(Dispatchers.Default) { drawEdits(b.draft, b.draftWidth, b.draftHeight, b.layers, current) }
+            if (slow) rendered = withContext(Dispatchers.Default) { drawEdits(b.draft, b.draftWidth, b.draftHeight, b.layers, current, blemishes) }
             if (!slow || edits == current) {
                 val started = System.nanoTime()
-                rendered = withContext(Dispatchers.Default) { drawEdits(b.pixels, b.width, b.height, b.layers, current) }
+                rendered = withContext(Dispatchers.Default) { drawEdits(b.pixels, b.width, b.height, b.layers, current, blemishes) }
                 slow = System.nanoTime() - started > 70_000_000L
             }
         }
@@ -578,7 +580,9 @@ internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: Str
                                 }
                                 if (balanceMessage) Text(stringResource(R.string.white_balance_no_face), style = MaterialTheme.typography.bodySmall)
                             }
-                            Tool.entries.filter { it.group == group }.forEach { tool ->
+                            val groupTools = Tool.entries.filter { it.group == group && it != Tool.Blemish }.toMutableList()
+                            if (group == ToolGroup.Face) groupTools.add(groupTools.indexOf(Tool.SkinSmooth) + 1, Tool.Blemish)
+                            groupTools.forEach { tool ->
                                 ToolSlider(tool, edits[tool], onStart = { DebugLog.add("editor", "moving ${tool.name} from ${edits[tool]}"); checkpoint(); motion?.cancel(); goal = null }, onChange = { edits = edits.with(tool, it) })
                             }
                         }

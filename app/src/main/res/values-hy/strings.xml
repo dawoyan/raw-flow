@@ -291,4 +291,5 @@
     <string name="white_balance_auto">Ավտո</string>
     <string name="white_balance_reset">Վերակայել</string>
     <string name="white_balance_no_face">Սպիտակի բալանսի համար հարմար դեմք չի գտնվել։</string>
+    <string name="tool_blemish">Հեռացնել բշտիկները</string>
 </resources>
