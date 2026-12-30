@@ -12,4 +12,15 @@ class StorageTest {
             assertEquals("abc", file.readText())
         } finally { file.delete() }
     }
+
+    @Test fun groupsForSelection() {
+        fun photo(state: String) = Photo(sha256 = state, path = "", importedAt = 0, state = state)
+        fun groups(state: String, rating: String?) = Pick.entries.filter { it.matches(photo(state), rating) }
+        assertEquals(listOf(Pick.All, Pick.Processed, Pick.Liked), groups("Ready", "after"))
+        assertEquals(listOf(Pick.All, Pick.Processed, Pick.Disliked), groups("Ready", "before"))
+        assertEquals(listOf(Pick.All, Pick.Processed), groups("Ready", null))
+        // An old answer does not count while the photo is processed again.
+        for (state in listOf("Waiting", "Optimizing", "Failed", "Cancelled")) assertEquals(listOf(Pick.All, Pick.Unprocessed), groups(state, "before"))
+        assertEquals(emptyList<Pick>(), groups("Removing", null))
+    }
 }
