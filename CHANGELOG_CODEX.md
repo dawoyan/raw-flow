@@ -1,5 +1,10 @@
 # Codex changelog
 
+## Unreleased — tonal controls
+
+- Replaced Shadows, Highlights, Whites and Blacks with luminance-dependent stop curves, using an interpolated lookup table. Local shadow/highlight adjustments share those curves. Positive shadow lift moderates color strength.
+- JVM tests pass against the supplied reference values and gray ramps for all slider positions. Saved slider values now render differently. UNVERIFIED: comparison of automatic looks on real photographs, skin and highlight appearance, and phone performance.
+
 ## Unreleased — measured skin white balance
 
 - Measure central skin of the largest face and use luminance-preserving linear gains for Portrait and Portrait + Nature. Added Color-tab Auto and Reset, and scale automatic gains with strength.

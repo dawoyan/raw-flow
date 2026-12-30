@@ -384,7 +384,7 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
         layers.subject?.takeIf { area.kind == LocalAreaKind.Subject }?.let { adjustedSubjectMask(it, layers.w, layers.h, area.subjectSize) }
     }
     private val gradient = edits.gradient
-    private val usesGain = areas.any { it.density != 0 && (it.exposure != 0 || it.highlights != 0 || it.shadows != 0 || it.warmth != 0 || it.tint != 0 || it.dehaze != 0) } || gradient?.exposure != null && gradient.exposure != 0 || exposure != 0f || highlights != 0f || shadows != 0f || warmth != 0f || tint != 0f || vignette != 0f ||
+    private val usesGain = areas.any { it.density != 0 && (it.exposure != 0 || it.highlights != 0 || it.shadows != 0 || it.warmth != 0 || it.tint != 0 || it.dehaze != 0) } || gradient?.exposure != null && gradient.exposure != 0 || exposure != 0f || highlights != 0f || shadows != 0f || whites != 0f || blacks != 0f || warmth != 0f || tint != 0f || vignette != 0f ||
         faceLight != 0f || eyePower != 0f || backLight != 0f || animalLight != 0f || animalEyes != 0f || haze != 0f
     private val whiteBalance = edits.whiteBalance
     private fun balanced(c: Float, gain: Float) = if (whiteBalance.isNeutral) c else toGamma(toLinear(c) * gain)
@@ -529,7 +529,13 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
             // 2. Light, in linear space.
             if (usesGain) {
                 val base = at(layers.base, x)
-                var ev = exposure + areaExposure * 0.02f + (gradient?.exposure ?: 0) * 0.02f * grad + (shadows + areaShadows * .01f) * 1.4f * (1f - step(0.08f, 0.55f, base)) + (highlights + areaHighlights * .01f) * 1.1f * step(0.45f, 0.95f, base)
+                val baseExposure = exposure + areaExposure * 0.02f + (gradient?.exposure ?: 0) * 0.02f * grad
+                val sourceLuma = luma8(p)
+                val wbFactor = if (sourceLuma > .001f) toLinear(l0) / toLinear(sourceLuma).coerceAtLeast(.00001f) else 1f
+                val toneBase = (toLinear(base) * wbFactor * 2f.pow(baseExposure)).coerceIn(0f, 1f)
+                val shadowStops = ToneCurves.shadows(toneBase, (shadows + areaShadows * .01f).coerceIn(-1f, 1f))
+                val highlightStops = ToneCurves.highlights(toneBase, (highlights + areaHighlights * .01f).coerceIn(-1f, 1f))
+                var ev = baseExposure + shadowStops + highlightStops
                 ev += faceLight * 1.9f * face + backLight * 1.4f * back + eyePower * 0.55f * eye
                 // Lifts the fur, not true black, so a black animal does not turn grey.
                 ev += animalLight * 1.3f * animal * (if (animalLight > 0f) step(0f, 0.06f, base) * (1f - step(0.45f, 0.95f, base)) else 1f) + animalEyes * 0.6f * animalEye
@@ -551,6 +557,10 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
                     if (k > 0.003f) { r = clear(r, layers.veil[0] * k); g = clear(g, layers.veil[1] * k); b = clear(b, layers.veil[2] * k) }
                 }
                 val l = 0.2126f * r + 0.7152f * g + 0.0722f * b
+                if (shadowStops > 0f) {
+                    val strength = 2f.pow(-.1f * shadowStops)
+                    r = l + (r - l) * strength; g = l + (g - l) * strength; b = l + (b - l) * strength
+                }
                 if (abs(ev) > 0.0005f && l > 0f) {
                     val gain = exp(ev * 0.6931472f)
                     // Brightening rolls off towards white instead of clipping.
@@ -560,6 +570,14 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
                     val top = max(r, max(g, b))
                     if (top > 1f && top > target) { val s = (1f - target) / (top - target); r = target + (r - target) * s; g = target + (g - target) * s; b = target + (b - target) * s }
                 }
+                val endpointLuma = .2126f * r + .7152f * g + .0722f * b
+                val endpointStops = ToneCurves.whites(endpointLuma, whites) + ToneCurves.blacks(endpointLuma, blacks)
+                if (endpointLuma > 0f && abs(endpointStops) > .0005f) {
+                    val gain = 2f.pow(endpointStops)
+                    val target = if (gain > 1f && endpointLuma < 1f) 1f - exp(gain * ln(1f - endpointLuma)) else min(1f, endpointLuma * gain)
+                    val scale = target / endpointLuma
+                    r *= scale; g *= scale; b *= scale
+                }
                 r = toGamma(r); g = toGamma(g); b = toGamma(b)
             }
 
@@ -568,8 +586,6 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
             var l = before
             val localContrast = contrast + areaContrast * 0.01f + (gradient?.contrast ?: 0) * 0.01f * grad
             if (localContrast != 0f) l += localContrast * 1.7f * (l - 0.5f) * l * (1f - l) * (1f - 0.35f * skin)
-            if (whites != 0f) l += whites * 0.28f * l * l * l
-            if (blacks != 0f) { val d = 1f - l; l += blacks * 0.22f * d * d * d * min(1f, l * 12f + if (blacks > 0f) 0.4f else 0f) }
             val local = (clarity + areaClarity * 0.01f + (gradient?.clarity ?: 0) * 0.01f * grad) * (1f - 0.75f * skin) + backClarity * back + fur * 0.7f * animal + animalEyes * 0.3f * animalEye
             if (local != 0f) l += local * 0.75f * (l0 - at(layers.base, x)) * 4f * (l * (1f - l)).coerceIn(0f, 0.25f)
             if (softRow != null) {
@@ -621,7 +637,8 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
             if (l + top > 1f && top > 0f) fit = min(fit, (1f - l) / top)
             if (l + bottom < 0f && bottom < 0f) fit = min(fit, -l / bottom)
             // Fixed pattern, so the same photo always exports the same pixels.
-            val dither = if (l > 0f && l < 1f) (((x * 73 + y * 151) and 255) / 255f - 0.5f) / 255f else 0f
+            val grayInput = (p ushr 16 and 255) == (p ushr 8 and 255) && (p ushr 8 and 255) == (p and 255)
+            val dither = if (l > 0f && l < 1f && !grayInput) (((x * 73 + y * 151) and 255) / 255f - 0.5f) / 255f else 0f
             fun byte(c: Float) = ((l + c * fit + dither) * 255f + 0.5f).toInt().coerceIn(0, 255)
             out[offset + x] = (0xff shl 24) or (byte(dr) shl 16) or (byte(dg) shl 8) or byte(db)
         }

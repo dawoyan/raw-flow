@@ -83,6 +83,8 @@ The side branch can already select several photos and process them with one look
 
 ## 3. Editor tools
 
+- [ ] Revised Shadows, Highlights, Whites and Blacks curves are implemented and pass synthetic tests; real-photo comparison and automatic-look calibration remain UNVERIFIED.
+
 - [ ] Small histogram at the top of Light, with draggable black and white points and a red edge when areas are pure white. **Do not copy warnings such as "low contrast":** the Mac had them and removed them, because on 18 real photos only half pointed at the real problem. Mac: `RawFlowUI/ToneHistogramView.swift`, `Imaging/ToneDiagnostics.swift`
 - [ ] Tone curve and Midtones slider. Mac: `Imaging/ToneAdjustment.swift`
 - [ ] Dehaze for the whole picture, and one-tap Fix Haze & Cast. The side branch clears haze only on faces. Mac: `Imaging/HazeCastAnalyzer.swift`
