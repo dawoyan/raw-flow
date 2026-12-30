@@ -143,6 +143,10 @@ class MainActivity : ComponentActivity() {
     private var trashIds = longArrayOf()
     private val folderForExport = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
         val ids = batchIds; batchIds = longArrayOf()
+        if (tree != null) {
+            runCatching { contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+            getSharedPreferences("rawflow_export", MODE_PRIVATE).edit().putString("last_folder", tree.toString()).apply()
+        }
         if (tree != null && ids.isNotEmpty()) app.scope.launch {
             Toast.makeText(app, R.string.export_started, Toast.LENGTH_SHORT).show()
             val photos = ids.toList().mapNotNull { app.db.photos().byId(it) }.filter { it.state == "Ready" }
@@ -299,7 +303,11 @@ class MainActivity : ComponentActivity() {
                     onResumeImports = app.importer::resumePending,
                     onRemove = { delete(listOf(it), false) },
                     batch = remember { BatchActions(onProcess = ::process, onShare = ::shareAll, onDelete = ::delete,
-                        onSave = { photos -> batchIds = photos.map { it.id }.toLongArray(); folderForExport.launch(null) }) },
+                        onSave = { photos ->
+                            batchIds = photos.map { it.id }.toLongArray()
+                            val last = getSharedPreferences("rawflow_export", MODE_PRIVATE).getString("last_folder", null)?.let(Uri::parse)
+                            folderForExport.launch(last)
+                        }) },
                     onGemmaInstall = { modelFile.launch(arrayOf("*/*")) },
                     onGemmaRemove = app.gemma::remove,
                     onGemmaDownload = app.gemma::download,
@@ -311,6 +319,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         app.schedule()
+        app.scheduleTags()
         app.scheduleStacks()
         app.importer.resumePending()
         if (savedInstanceState == null) receive(intent)
@@ -434,6 +443,8 @@ internal fun LibraryScreen(
     onEdit: (Photo, String, String, Boolean) -> Unit = { _, _, _, _ -> }, batch: BatchActions = remember { BatchActions() }
 ) {
     var filter by rememberSaveable { mutableStateOf("All") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
     var sortOrder by rememberSaveable { mutableIntStateOf(0) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -456,9 +467,9 @@ internal fun LibraryScreen(
     val ratings = remember(photos, votes) { photos.associate { it.id to learning.choice(it) } }
     val chosen = remember(photos, picked) { picked.toSet().let { ids -> photos.filter { it.id in ids && it.state != "Removing" } } }
     val chosenIds = remember(chosen) { chosen.map { it.id }.toSet() }
-    val visible = remember(photos, filter, sortOrder, onlyPicked, chosenIds) {
+    val visible = remember(photos, filter, sortOrder, onlyPicked, chosenIds, query) {
         val filtered = if (onlyPicked) photos.filter { it.id in chosenIds } else photos.filter { photo ->
-            (filter == "All" || (filter == "Queue" && photo.active) || photo.state == filter)
+            (filter == "All" || (filter == "Queue" && photo.active) || photo.state == filter) && matchesTagQuery(photo, query)
         }
         when (sortOrder) {
             1 -> filtered.reversed()
@@ -490,14 +501,15 @@ internal fun LibraryScreen(
             onRequeue = { style, strength -> onRequeue(selectedPhoto, style, strength) },
             onShare = { onShare(selectedPhoto) }, onOpen = { onOpen(selectedPhoto) },
             onRemove = { onRemove(selectedPhoto); selected = null }, onRemoveEverywhere = { batch.onDelete(listOf(selectedPhoto), true); selected = null },
-            onSuggest = { onGemmaSuggest(selectedPhoto) }, onGemmaCancel = onGemmaCancel)
+            onSuggest = { onGemmaSuggest(selectedPhoto) }, onGemmaCancel = onGemmaCancel,
+            onTags = { tags -> (context.applicationContext as RawFlowApp).scope.launch { (context.applicationContext as RawFlowApp).db.photos().setManualTags(selectedPhoto.id, tags) } })
         return
     }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
             BackHandler(enabled = picking) { stopPicking() }
             if (picking) {
-                val found = photos
+                val found = photos.filter { matchesTagQuery(it, query) }
                 SelectionHeader(chosen.size, Pick.entries.associateWith { pick -> found.count { pick.matches(it, ratings[it.id]) } }, onlyPicked, { onlyPicked = it },
                     onPick = { pick -> filter = "All"; onlyPicked = false; picked = found.filter { pick.matches(it, ratings[it.id]) }.map { it.id } }, onClose = ::stopPicking)
             } else Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -509,9 +521,10 @@ internal fun LibraryScreen(
                     Text("RawFlow", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text(stringResource(R.string.library) + " · " + remember { DebugLog.version(context).substringBefore(' ') }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                TextButton(onClick = { searching = true }) { Text(stringResource(R.string.search)) }
                 TextButton(onClick = { settings = true }) { Text(stringResource(R.string.settings)) }
             }
-            val visibleStacks = if (selectingStack || picking) emptyList() else stacks.filter {
+            val visibleStacks = if (selectingStack || picking || query.isNotBlank()) emptyList() else stacks.filter {
                 filter == "All" || (filter == "Queue" && it.active) || it.state == filter
             }
             // Stays in place while the photos scroll, so Continue is always reachable.
@@ -624,6 +637,13 @@ internal fun LibraryScreen(
             }
             if (picking) SelectionBar(chosen, prefs, batch, onDone = ::stopPicking)
         }
+    }
+    if (searching) {
+        var text by remember { mutableStateOf(query) }
+        AlertDialog(onDismissRequest = { searching = false }, title = { Text(stringResource(R.string.search)) },
+            text = { OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text(stringResource(R.string.search_name_tags)) }, singleLine = true) },
+            confirmButton = { TextButton(onClick = { query = text.trim(); searching = false }) { Text(stringResource(R.string.search)) } },
+            dismissButton = { TextButton(onClick = { query = ""; searching = false }) { Text(stringResource(R.string.search_clear)) } })
     }
     if (stackOptions) {
         val base = photos.firstOrNull { it.id == mainPhoto }
@@ -798,13 +818,14 @@ internal fun PreviewImage(photo: Photo, cache: ThumbnailCache, edge: Int, origin
 @Composable
 internal fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences, gemma: GemmaStatus, learning: LocalLearning, onDismiss: () -> Unit,
                         onCancel: () -> Unit, onRequeue: (String, Int) -> Unit, onShare: () -> Unit, onOpen: () -> Unit,
-                        onRemove: () -> Unit, onSuggest: () -> Unit, onGemmaCancel: () -> Unit, isStack: Boolean = false, onUndoStack: () -> Unit = {}, onEdit: () -> Unit = {}, onRemoveEverywhere: () -> Unit = {}) {
+                        onRemove: () -> Unit, onSuggest: () -> Unit, onGemmaCancel: () -> Unit, isStack: Boolean = false, onUndoStack: () -> Unit = {}, onEdit: () -> Unit = {}, onRemoveEverywhere: () -> Unit = {}, onTags: (String) -> Unit = {}) {
     val learningRevision by learning.revision.collectAsState()
     val feedback = remember(photo.id, photo.revision, learningRevision) { learning.choice(photo) }
     var comparisonMode by rememberSaveable(photo.id) { mutableStateOf("compare") }
     var confirmCancel by remember { mutableStateOf(false) }
     var reprocess by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
+    var editingTags by remember { mutableStateOf(false) }
     var zoom by rememberSaveable(photo.id) { mutableFloatStateOf(1f) }
     var pan by remember(photo.id) { mutableStateOf(Offset.Zero) }
     BackHandler(enabled = !confirmCancel && !confirmRemove && !reprocess, onBack = onDismiss)
@@ -888,6 +909,10 @@ internal fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences
                 if (photo.width > 0) Text("${photo.width} × ${photo.height}")
                 val date = java.util.Date(photo.capturedAt.takeIf { it > 0 } ?: photo.importedAt)
                 Text((if (photo.capturedAt <= 0) stringResource(R.string.import_date) + ": " else "") + java.text.DateFormat.getDateTimeInstance().format(date), style = MaterialTheme.typography.bodySmall)
+                if (!isStack) {
+                    Text(stringResource(R.string.photo_tags) + ": " + photo.tags.ifBlank { "—" }, style = MaterialTheme.typography.bodyMedium)
+                    TextButton(onClick = { editingTags = true }) { Text(stringResource(R.string.tags_edit)) }
+                }
                 photo.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (photo.state == "Ready" && photo.analysis.isBlank()) {
                     Text(stringResource(R.string.legacy_copy), style = MaterialTheme.typography.bodySmall)
@@ -946,6 +971,13 @@ internal fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences
                     }
                 }
             }
+    }
+    if (editingTags) {
+        var value by remember(photo.id) { mutableStateOf(photo.tags) }
+        AlertDialog(onDismissRequest = { editingTags = false }, title = { Text(stringResource(R.string.tags_edit)) },
+            text = { OutlinedTextField(value = value, onValueChange = { value = it }, label = { Text(stringResource(R.string.tags_hint)) }) },
+            confirmButton = { TextButton(onClick = { onTags(value.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(8).joinToString(", ")); editingTags = false }) { Text(stringResource(R.string.save)) } },
+            dismissButton = { TextButton(onClick = { editingTags = false }) { Text(stringResource(R.string.close)) } })
     }
     if (confirmRemove && !isStack) DeleteDialog(1, onDismiss = { confirmRemove = false }) { everywhere -> confirmRemove = false; if (everywhere) onRemoveEverywhere() else onRemove() }
     if (confirmRemove && isStack) AlertDialog(onDismissRequest = { confirmRemove = false },

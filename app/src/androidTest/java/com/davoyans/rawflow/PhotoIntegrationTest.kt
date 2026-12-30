@@ -54,7 +54,7 @@ class PhotoIntegrationTest {
             it.execSQL("INSERT INTO Photo (id,sha256,path,importedAt,state,outputUri,error) VALUES (1,'hash','private.jpg',100,'Ready','content://test/1',NULL)")
             it.version = 1
         }
-        val db = Room.databaseBuilder(context, AppDatabase::class.java, name).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, name).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build()
         try {
             val photo = requireNotNull(db.photos().byId(1))
             assertEquals("hash", photo.sha256)
@@ -64,6 +64,29 @@ class PhotoIntegrationTest {
             assertEquals(4096, photo.maxEdge)
             assertEquals("", photo.edits)
             assertEquals("", photo.applied)
+            assertEquals("", photo.tags); assertEquals(0, photo.tagsVersion)
+        } finally { db.close(); context.deleteDatabase(name) }
+    }
+
+    @Test fun migrationSixPreservesCatalogAndManualTagsWin() = runBlocking {
+        val name = "migration-v6-test.db"
+        context.deleteDatabase(name)
+        context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->
+            db.execSQL("CREATE TABLE Photo (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, sha256 TEXT NOT NULL, path TEXT NOT NULL, importedAt INTEGER NOT NULL, state TEXT NOT NULL, outputUri TEXT, error TEXT, name TEXT NOT NULL DEFAULT '', mime TEXT NOT NULL DEFAULT 'image/jpeg', width INTEGER NOT NULL DEFAULT 0, height INTEGER NOT NULL DEFAULT 0, capturedAt INTEGER NOT NULL DEFAULT 0, style TEXT NOT NULL DEFAULT 'Natural', maxEdge INTEGER NOT NULL DEFAULT 4096, progress INTEGER NOT NULL DEFAULT 0, analysis TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 0, strength INTEGER NOT NULL DEFAULT 100, edits TEXT NOT NULL DEFAULT '', applied TEXT NOT NULL DEFAULT '', replaces TEXT NOT NULL DEFAULT '')")
+            db.execSQL("CREATE UNIQUE INDEX index_Photo_sha256 ON Photo (sha256)")
+            db.execSQL("CREATE TABLE StackJob (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, referenceId INTEGER NOT NULL, otherIds TEXT NOT NULL, createdAt INTEGER NOT NULL, strength INTEGER NOT NULL, protectLeft REAL, protectTop REAL, protectRight REAL, protectBottom REAL, state TEXT NOT NULL, progress INTEGER NOT NULL, outputUri TEXT, error TEXT)")
+            db.execSQL("INSERT INTO Photo (id,sha256,path,importedAt,state) VALUES (1,'one','one.jpg',100,'Ready'),(2,'two','two.jpg',101,'Waiting')")
+            db.version = 6
+        }
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, name).addMigrations(MIGRATION_6_7).build()
+        try {
+            val dao = db.photos()
+            assertEquals("one", requireNotNull(dao.byId(1)).sha256)
+            assertEquals("two", requireNotNull(dao.byId(2)).sha256)
+            assertEquals(2, dao.untagged().size)
+            assertEquals(1, dao.setManualTags(1, "family"))
+            assertEquals(0, dao.setAutomaticTags(1, "person"))
+            assertEquals("family", requireNotNull(dao.byId(1)).tags)
         } finally { db.close(); context.deleteDatabase(name) }
     }
 

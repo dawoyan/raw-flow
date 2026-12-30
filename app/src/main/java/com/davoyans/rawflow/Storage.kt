@@ -37,7 +37,10 @@ data class Photo(
     /** AppliedEdits of the current output. */
     @ColumnInfo(defaultValue = "''") val applied: String = "",
     /** Gallery file to replace with the result, or "" to save a copy. */
-    @ColumnInfo(defaultValue = "''") val replaces: String = ""
+    @ColumnInfo(defaultValue = "''") val replaces: String = "",
+    @ColumnInfo(defaultValue = "''") val tags: String = "",
+    /** 0 = needs tagging, -1 = edited by the user, positive = automatic version. */
+    @ColumnInfo(defaultValue = "0") val tagsVersion: Int = 0
 ) {
     val displayName: String get() = name.ifBlank { "Photo $id" }
     val active: Boolean get() = state == "Waiting" || state == "Optimizing"
@@ -82,6 +85,9 @@ interface PhotoDao {
     @Query("UPDATE Photo SET state = 'Failed', error = :error WHERE id = :id AND state = 'Removing'")
     suspend fun removalFailed(id: Long, error: String): Int
     @Query("UPDATE Photo SET name = :name WHERE id = :id") suspend fun rename(id: Long, name: String)
+    @Query("SELECT * FROM Photo WHERE tagsVersion = 0 AND state != 'Removing' ORDER BY id") suspend fun untagged(): List<Photo>
+    @Query("UPDATE Photo SET tags = :tags, tagsVersion = 1 WHERE id = :id AND tagsVersion = 0") suspend fun setAutomaticTags(id: Long, tags: String): Int
+    @Query("UPDATE Photo SET tags = :tags, tagsVersion = -1 WHERE id = :id") suspend fun setManualTags(id: Long, tags: String): Int
     @Query("SELECT * FROM Photo WHERE state = 'Cancelled' AND outputUri IS NOT NULL")
     suspend fun cancelledWithOutput(): List<Photo>
 }
@@ -132,7 +138,7 @@ interface StackDao {
     suspend fun remove(id: Long): Int
 }
 
-@Database(entities = [Photo::class, StackJob::class], version = 6, exportSchema = false)
+@Database(entities = [Photo::class, StackJob::class], version = 7, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun photos(): PhotoDao
     abstract fun stacks(): StackDao
@@ -178,11 +184,18 @@ val MIGRATION_5_6 = object : Migration(5, 6) {
     }
 }
 
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Photo ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE Photo ADD COLUMN tagsVersion INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
 class RawFlowApp : Application() {
     override fun onCreate() { super.onCreate(); DebugLog.start(this) }
     val db by lazy {
         Room.databaseBuilder(this, AppDatabase::class.java, "rawflow.db")
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build()
     }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val settings by lazy { FlowSettings(this) }
@@ -192,6 +205,11 @@ class RawFlowApp : Application() {
     val learning by lazy { LocalLearning(this) }
     val heavyWork = kotlinx.coroutines.sync.Mutex()
     val gemma by lazy { GemmaAdvisor(this) }
+
+    fun scheduleTags() {
+        WorkManager.getInstance(this).enqueueUniqueWork("rawflow-tags", ExistingWorkPolicy.APPEND_OR_REPLACE,
+            OneTimeWorkRequestBuilder<TagWorker>().build())
+    }
 
     fun scheduleStacks() {
         WorkManager.getInstance(this).enqueueUniqueWork(

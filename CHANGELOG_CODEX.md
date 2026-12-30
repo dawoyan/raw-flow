@@ -1,5 +1,17 @@
 # Codex changelog
 
+## Final validation — Android 0.5.17
+
+- `testDebugUnitTest` and `assembleDebug` passed. The full managed Android 14 emulator suite passed with five fixture-dependent tests skipped; the private eight-photo blemish detector test passed separately with temporary fixtures.
+- UNVERIFIED: phone performance, end-to-end Android appearance on the private portraits, real-photo tag accuracy and saving to a real document provider. No private fixture is included in the shipped APK.
+- GitHub rejected the branch push because the existing credential lacks the `workflow` scope for a workflow change already in the branch history. The versioned APK is saved locally; release upload has not been completed.
+
+## Unreleased — tags and event-based folder exports
+
+- Added Room migration 6→7, background on-device tags, editable tags that automatic tagging cannot overwrite, and a separate name/tag search dialog. Tag ordering favors people and animals; labels do not infer gender.
+- Folder exports now prompt for per-day events and optional day folders, remember the chosen event and previous folder, choose a first-tag filename and avoid existing names. Gallery `_RF` names are unchanged; PNG exports retain their PNG format.
+- JVM naming, collision, Unicode, tag and alias tests passed. Android 14 managed-emulator tests passed for migration from versions 1 and 6, manual-tag protection and the event dialog. The tag worker ignores photos removed during tagging and skips ML Kit for images under its 32-pixel minimum. UNVERIFIED: real-photo tag accuracy, actual Storage Access Framework folder exports on a device, and folder-provider collision behavior.
+
 ## Unreleased — opt-in pimple removal
 
 - Added the Remove pimples slider, default off. A face/eye-guided detector analyses original-resolution face crops on demand, finds small red spots, and retains normalized color-difference tiles for preview and export. It avoids guessed faces and preserves the source file.
@@ -9,13 +21,15 @@
 ## Unreleased — tonal controls
 
 - Replaced Shadows, Highlights, Whites and Blacks with luminance-dependent stop curves, using an interpolated lookup table. Local shadow/highlight adjustments share those curves. Positive shadow lift moderates color strength.
-- JVM tests pass against the supplied reference values and gray ramps for all slider positions. Saved slider values now render differently. UNVERIFIED: comparison of automatic looks on real photographs, skin and highlight appearance, and phone performance.
+- JVM tests pass against the supplied reference values and gray ramps for all slider positions. Saved slider values now render differently. UNVERIFIED: skin and highlight appearance across other photos and phone performance.
+- Later compared five supplied JPEG copies with the previous renderer in a local JVM harness. The new curves preserved darker shadows without an obvious overall exposure change; no automatic-look values were changed. Face masks were manually approximated, so the Android detector's actual results and phone performance remain UNVERIFIED.
 
 ## Unreleased — measured skin white balance
 
 - Measure central skin of the largest face and use luminance-preserving linear gains for Portrait and Portrait + Nature. Added Color-tab Auto and Reset, and scale automatic gains with strength.
 - Apply the same gains to smoothing, noise and background blur layers and the skin-color target. Existing 10-, 14- and 15-field scenes remain readable.
-- JVM unit suite passes, including gain examples and a synthetic smoothing/white-balance check. UNVERIFIED: results on real faces, the color controls on a device, and whether all lighting situations produce natural skin.
+- JVM unit suite passes, including gain examples and a synthetic smoothing/white-balance check. UNVERIFIED: the color controls on a device and whether all lighting situations produce natural skin.
+- Later inspected the five local JVM comparisons with the new automatic skin balance enabled. Skin appeared warmer in these samples; masks were manually approximated and do not verify ML Kit face detection, device controls or other lighting.
 
 ## Unreleased — Android quality upgrade (in progress)
 

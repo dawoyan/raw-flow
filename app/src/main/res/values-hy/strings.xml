@@ -292,4 +292,13 @@
     <string name="white_balance_reset">Վերակայել</string>
     <string name="white_balance_no_face">Սպիտակի բալանսի համար հարմար դեմք չի գտնվել։</string>
     <string name="tool_blemish">Հեռացնել բշտիկները</string>
+    <string name="search_name_tags">Լուսանկարի անուն կամ պիտակներ</string>
+    <string name="search_clear">Մաքրել</string>
+    <string name="photo_tags">Պիտակներ</string>
+    <string name="tags_edit">Խմբագրել պիտակները</string>
+    <string name="tags_hint">Պիտակները՝ ստորակետերով</string>
+    <string name="export_events_title">Արտահանման իրադարձություններ</string>
+    <string name="export_event_day">%1$s · %2$d լուսանկար</string>
+    <string name="export_group_days">Յուրաքանչյուր օրվա համար պանակ ստեղծել</string>
+    <string name="export_choose_folder">Ընտրել պանակը</string>
 </resources>

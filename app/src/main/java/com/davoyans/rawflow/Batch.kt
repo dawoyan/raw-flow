@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -49,14 +50,42 @@ class BatchActions(
 internal fun saveTo(app: RawFlowApp, tree: Uri, photos: List<Photo>): Int {
     val resolver = app.contentResolver
     val folder = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+    val prefs = app.getSharedPreferences("rawflow_export", android.content.Context.MODE_PRIVATE)
+    data class Child(val id: String, val name: String, val mime: String)
+    fun children(parent: Uri): List<Child> {
+        val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(parent))
+        return requireNotNull(resolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE), null, null, null)) { "Cannot list destination" }.use { c ->
+            buildList { while (c.moveToNext()) add(Child(c.getString(0), c.getString(1), c.getString(2))) }
+        }
+    }
+    val rootName = resolver.query(folder, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+    val roots = runCatching { children(folder).toMutableList() }.getOrElse { DebugLog.error("batch", "cannot list folder", it); return 0 }
+    val folders = mutableMapOf<String, Uri>(); val existing = mutableMapOf<Uri, MutableSet<String>>(); val seconds = mutableMapOf<Long, Int>()
+    fun destination(dayFolder: String): Uri {
+        if (!EventNaming.needsSubfolder(rootName, dayFolder, prefs.getBoolean("group_days", true))) return folder
+        return folders.getOrPut(dayFolder) {
+            val child = roots.firstOrNull { it.name == dayFolder && it.mime == DocumentsContract.Document.MIME_TYPE_DIR }
+            if (child != null) DocumentsContract.buildDocumentUriUsingTree(tree, child.id)
+            else requireNotNull(DocumentsContract.createDocument(resolver, folder, DocumentsContract.Document.MIME_TYPE_DIR, dayFolder)).also {
+                roots.add(Child(DocumentsContract.getDocumentId(it), dayFolder, DocumentsContract.Document.MIME_TYPE_DIR))
+            }
+        }
+    }
     return photos.count { photo ->
         var created: Uri? = null
         runCatching {
             val source = Uri.parse(requireNotNull(photo.outputUri))
-            val name = resolver.query(source, arrayOf(MediaStore.Images.Media.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
-                ?: editedName(photo.displayName, photo.revision)
+            val time = photo.capturedAt.takeIf { it > 0 } ?: photo.importedAt
+            val day = EventNaming.day(time); val event = prefs.getString("event_$day", "").orEmpty()
+            val target = destination(EventNaming.folder(day, event))
+            val names = existing.getOrPut(target) { if (target == folder) roots.map { it.name.lowercase(java.util.Locale.ROOT) }.toMutableSet() else children(target).map { it.name.lowercase(java.util.Locale.ROOT) }.toMutableSet() }
+            val mime = resolver.getType(source)?.takeIf { it.startsWith("image/") } ?: "image/jpeg"
+            val extension = if (mime == "image/png") ".png" else ".jpg"
+            val second = Math.floorDiv(time, 1000L); val position = (seconds[second] ?: 0) + 1; seconds[second] = position
+            val name = EventNaming.uniqueFile(time, event, photo.tags.split(',').firstOrNull()?.trim(), extension, names, start = position)
             requireNotNull(resolver.openInputStream(source)).use { input ->
-                created = requireNotNull(DocumentsContract.createDocument(resolver, folder, "image/jpeg", name))
+                created = requireNotNull(DocumentsContract.createDocument(resolver, target, mime, name))
+                names.add(name.lowercase(java.util.Locale.ROOT))
                 requireNotNull(resolver.openOutputStream(created!!, "w")).use { input.copyTo(it) }
             }
         }.onFailure { e ->
@@ -93,11 +122,41 @@ internal fun SelectionBar(chosen: List<Photo>, prefs: Preferences, batch: BatchA
             OutlinedButton(onClick = { menu = true }, enabled = ready.isNotEmpty()) { Text(stringResource(R.string.export)) }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 if (ready.size < chosen.size) Text(stringResource(R.string.export_ready_only, ready.size, chosen.size), Modifier.padding(horizontal = 12.dp, vertical = 6.dp).widthIn(max = 240.dp), style = MaterialTheme.typography.bodySmall)
-                DropdownMenuItem(text = { Text(stringResource(R.string.export_folder)) }, onClick = { menu = false; batch.onSave(ready) })
+                DropdownMenuItem(text = { Text(stringResource(R.string.export_folder)) }, onClick = { menu = false; dialog = "export" })
                 DropdownMenuItem(text = { Text(stringResource(R.string.share_photo)) }, onClick = { menu = false; batch.onShare(ready) })
             }
         }
         OutlinedButton(onClick = { dialog = "delete" }, enabled = chosen.isNotEmpty()) { Text(stringResource(R.string.delete), color = if (chosen.isEmpty()) LocalContentColor.current else MaterialTheme.colorScheme.error) }
+    }
+    if (dialog == "export") {
+        val context = LocalContext.current
+        val preferences = remember { context.getSharedPreferences("rawflow_export", android.content.Context.MODE_PRIVATE) }
+        val days = remember(ready) { ready.groupBy { EventNaming.day(it.capturedAt.takeIf { time -> time > 0 } ?: it.importedAt) }.toSortedMap() }
+        val events = remember(days) {
+            mutableStateMapOf<String, String>().apply {
+                days.forEach { (day, photos) ->
+                    put(day, preferences.getString("event_$day", null) ?: EventNaming.guess(day, photos.map { it.path }, photos.map { it.tags.split(',').map(String::trim) }) ?: "")
+                }
+            }
+        }
+        var groupDays by remember { mutableStateOf(preferences.getBoolean("group_days", true)) }
+        AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(stringResource(R.string.export_events_title)) },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                days.forEach { (day, photos) ->
+                    OutlinedTextField(value = events[day].orEmpty(), onValueChange = { events[day] = it }, singleLine = true,
+                        label = { Text(stringResource(R.string.export_event_day, day, photos.size)) })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = groupDays, onCheckedChange = { groupDays = it })
+                    Text(stringResource(R.string.export_group_days))
+                }
+            } },
+            confirmButton = { TextButton(onClick = {
+                val edit = preferences.edit().putBoolean("group_days", groupDays)
+                events.forEach { (day, event) -> edit.putString("event_$day", event.trim()) }
+                edit.apply(); dialog = ""; batch.onSave(ready)
+            }) { Text(stringResource(R.string.export_choose_folder)) } },
+            dismissButton = { TextButton(onClick = { dialog = "" }) { Text(stringResource(R.string.close)) } })
     }
     if (dialog == "process") {
         var style by remember { mutableStateOf(prefs.style) }

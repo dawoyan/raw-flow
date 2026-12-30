@@ -54,9 +54,9 @@ This branch has 4 commits that the other lacks, and the other has 23 that this o
 - [ ] Star ratings 1-5, with filters for 3+, 4+ and 5 stars.
 - [ ] Pick and Reject marks with filters. Like/dislike on Android is only for learning.
 - [ ] Mark photos for export, with a checkbox that is always visible.
-- [ ] Automatic tags (dog, beach, food), editable and searchable. Android searches only file names. The Mac search also finds place names. ML Kit image labeling is already in the app. Mac: `Analysis/PhotoTagger.swift`, `Core/PhotoTags.swift`
+- [ ] Automatic tags (dog, beach, food), editable and searchable: implemented with the bundled labeler and a guarded migration; real-photo label accuracy and device workflow remain UNVERIFIED. The Mac search also finds place names. Mac: `Analysis/PhotoTagger.swift`, `Core/PhotoTags.swift`
 - [ ] Save tags inside the exported photo as IPTC keywords. Mac: `ExportKit/ExportKit.swift`
-- [ ] Put the first tag in the export name, for example `2026-12-23_11-26-48_german-shepherd.jpg`. Android uses date, code and number.
+- [ ] Put the first tag in folder-export names: implemented with per-day event/folder options and collision checks; actual document-provider export remains UNVERIFIED.
 - [ ] Next/previous photo and a filmstrip in the editor. Mac: `RawFlowUI/FilmstripSelection.swift`
 
 ### Editing several photos

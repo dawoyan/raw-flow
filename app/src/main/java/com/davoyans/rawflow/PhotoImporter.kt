@@ -135,6 +135,7 @@ class PhotoImporter(private val app: RawFlowApp) {
                         }
                     }
                     if (workPending) app.schedule()
+                    if (report.added > 0) app.scheduleTags()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {

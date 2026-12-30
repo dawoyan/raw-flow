@@ -294,4 +294,13 @@
     <string name="white_balance_reset">Сбросить</string>
     <string name="white_balance_no_face">Не найдено подходящее лицо для баланса белого.</string>
     <string name="tool_blemish">Убрать прыщи</string>
+    <string name="search_name_tags">Название или теги фотографии</string>
+    <string name="search_clear">Очистить</string>
+    <string name="photo_tags">Теги</string>
+    <string name="tags_edit">Изменить теги</string>
+    <string name="tags_hint">Теги через запятую</string>
+    <string name="export_events_title">События для экспорта</string>
+    <string name="export_event_day">%1$s · фото: %2$d</string>
+    <string name="export_group_days">Создавать папку для каждого дня</string>
+    <string name="export_choose_folder">Выбрать папку</string>
 </resources>

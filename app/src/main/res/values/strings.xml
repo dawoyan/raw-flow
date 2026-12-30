@@ -292,4 +292,13 @@
     <string name="white_balance_reset">Reset</string>
     <string name="white_balance_no_face">No usable face found for white balance.</string>
     <string name="tool_blemish">Remove pimples</string>
+    <string name="search_name_tags">Photo name or tags</string>
+    <string name="search_clear">Clear</string>
+    <string name="photo_tags">Tags</string>
+    <string name="tags_edit">Edit tags</string>
+    <string name="tags_hint">Tags, separated by commas</string>
+    <string name="export_events_title">Events for export</string>
+    <string name="export_event_day">%1$s · %2$d photos</string>
+    <string name="export_group_days">Create a folder for each day</string>
+    <string name="export_choose_folder">Choose folder</string>
 </resources>
