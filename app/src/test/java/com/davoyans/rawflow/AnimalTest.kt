@@ -81,7 +81,7 @@ class AnimalTest {
         assertTrue(edits[Tool.AnimalFur] > 0 && edits[Tool.AnimalLight] > 0 && edits[Tool.AnimalEyes] > 0 && edits[Tool.BackVibrance] > 0)
         assertEquals(0, edits[Tool.SkinSmooth])
         val together = autoEdits(Style.Auto, scene.copy(faces = 1, faceLuma = 90))
-        assertTrue(together[Tool.SkinSmooth] > 0 && together[Tool.AnimalFur] > 0)
+        assertTrue(together[Tool.SkinSmooth] == 0 && together[Tool.AnimalFur] > 0)
     }
 
     @Test fun reportsFromEarlierVersionsStillOpen() {

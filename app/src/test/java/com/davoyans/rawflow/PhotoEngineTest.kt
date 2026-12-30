@@ -27,6 +27,123 @@ class PhotoEngineTest {
     private fun cheek(image: IntArray) = area(image, 120, 108)
     private fun field(image: IntArray) = area(image, 20, 100)
 
+    @Test fun whiteBalanceRoundTripsAndUsesLinearLight() {
+        val edits = Edits(whiteBalance = WhiteBalance(red = 0.5f, green = 1f, blue = 1f))
+        assertEquals(edits, Edits.decode(edits.encode()))
+        assertEquals(Edits(), Edits.decode("WB=NaN,1,1"))
+        assertEquals(Edits(), Edits.decode("WB=1,0,1"))
+        assertEquals(Edits.of(Tool.Exposure to 10), Edits.decode("Exposure=10"))
+        val source = IntArray(64 * 64) { rgb(128, 128, 128) }
+        val out = renderPreview(source, 64, 64, PhotoLayers(source, 64, 64, emptyList(), null), edits)[0]
+        // Halving linear light produces approximately sRGB 92, not 64.
+        assertEquals(92.0, (out ushr 16 and 255).toDouble(), 2.0)
+        assertEquals(128.0, (out ushr 8 and 255).toDouble(), 1.0)
+        assertEquals(128.0, (out and 255).toDouble(), 1.0)
+    }
+
+    @Test fun gradientAffectsOnlyItsSideAndSurvivesSaving() {
+        val gradient = GradientEdit(.5f, .2f, .5f, .8f, exposure = -60, contrast = 10, saturation = 5, clarity = 7)
+        val edits = Edits(gradient = gradient)
+        assertEquals(edits, Edits.decode(edits.encode()))
+        assertEquals(Edits(), Edits.decode("Gradient=0,0,0,0,10,0,0,0"))
+        assertEquals(Edits(), Edits.decode("Gradient=NaN,0,1,1,10,0,0,0"))
+        val image = IntArray(100 * 100) { rgb(130, 130, 130) }
+        val result = renderPreview(image, 100, 100, PhotoLayers(image, 100, 100, emptyList(), null), edits)
+        assertTrue(luma(result[10 * 100 + 50]) < luma(result[50 * 100 + 50]) - 10)
+        assertEquals(130.0, luma(result[90 * 100 + 50]), 2.0)
+        val copy = image.copyOf()
+        PhotoRenderer(PhotoLayers(image, 100, 100, emptyList(), null), edits, 100, 100).render(
+            read = { y, rows, into, offset -> System.arraycopy(copy, y * 100, into, offset, rows * 100) },
+            write = { y, rows, from -> System.arraycopy(from, 0, copy, y * 100, rows * 100) }, strip = 19)
+        assertArrayEquals(result, copy)
+    }
+
+    @Test fun localAreasRoundTripAndOnlyChangeTheirOwnPixels() {
+        val area = LocalArea(.2f, .2f, .6f, .6f, exposure = 60, density = 100, kind = LocalAreaKind.Sky)
+        val edits = Edits(areas = listOf(area))
+        assertEquals(edits, Edits.decode(edits.encode()))
+        assertEquals(LocalAreaKind.Object, Edits.decode("Area=0.2,0.2,0.6,0.6,60,0,0,0,100").areas.single().kind)
+        assertEquals(Edits.of(Tool.Exposure to 10), Edits.decode("Exposure=10;Area=NaN,0,1,1,1,0,0,0,100"))
+        val source = IntArray(100 * 100) { rgb(100, 100, 100) }
+        val layers = PhotoLayers(source, 100, 100, emptyList(), null)
+        val result = renderPreview(source, 100, 100, layers, edits)
+        assertTrue(luma(result[40 * 100 + 40]) > 110)
+        assertEquals(source[80 * 100 + 80], result[80 * 100 + 80])
+        assertArrayEquals(source, renderPreview(source, 100, 100, layers, edits.copy(areas = emptyList())))
+    }
+
+    @Test fun teethDetectionRequiresPalePixelsInsideTheMouth() {
+        val mouth = FloatArray(w * h).also { fillPolygon(face.mouth, w, h, it) }
+        val plain = IntArray(w * h) { rgb(95, 70, 55) }
+        assertTrue(detectTeethAreas(plain, w, h, listOf(face)).isEmpty())
+        val smiling = IntArray(w * h) { if (mouth[it] > 0) rgb(220, 218, 210) else plain[it] }
+        val detected = detectTeethAreas(smiling, w, h, listOf(face)).single()
+        assertEquals(DetectedAreaKind.Teeth, detected.kind)
+        assertTrue(detected.contains(.5f, .67f))
+        assertTrue(isSuppressed(detected, listOf(detected)))
+        val layers = PhotoLayers(smiling, w, h, listOf(face), null, teethAreas = listOf(detected))
+        val out = renderPreview(smiling, w, h, layers, Edits.of(Tool.Teeth to 100))
+        assertTrue((out[(h * .67).toInt() * w + w / 2] and 255) > 210)
+        assertEquals(smiling[10 * w + 10], out[10 * w + 10])
+    }
+
+    @Test fun subjectAdjustmentFollowsMaskAndResizesAtItsEdge() {
+        val source = IntArray(100 * 100) { rgb(100, 100, 100) }
+        val mask = FloatArray(source.size) { i -> if (i % 100 in 30..69 && i / 100 in 30..69) 1f else 0f }
+        val layers = PhotoLayers(source, 100, 100, listOf(face), mask)
+        val area = LocalArea(0f, 0f, 1f, 1f, exposure = 60, kind = LocalAreaKind.Subject, subjectSize = 20)
+        val edits = Edits(areas = listOf(area))
+        assertEquals(edits, Edits.decode(edits.encode()))
+        val result = renderPreview(source, 100, 100, layers, edits)
+        assertTrue(luma(result[50 * 100 + 50]) > luma(source[50 * 100 + 50]))
+        assertEquals(source[10 * 100 + 10], result[10 * 100 + 10])
+        assertTrue(adjustedSubjectMask(mask, 100, 100, 20).sum() > mask.sum())
+        assertTrue(adjustedSubjectMask(mask, 100, 100, -20).sum() < mask.sum())
+    }
+
+    @Test fun manuallyDrawnEyesAndTeethOnlyAffectTheirAreas() {
+        val source = IntArray(100 * 100) { rgb(150, 145, 125) }
+        val eye = LocalArea(.1f, .1f, .4f, .4f, kind = LocalAreaKind.Eyes)
+        val tooth = LocalArea(.6f, .6f, .9f, .9f, kind = LocalAreaKind.Teeth)
+        val edits = Edits.of(Tool.Eyes to 100, Tool.Teeth to 100).copy(areas = listOf(eye, tooth))
+        val layers = PhotoLayers(source, 100, 100, emptyList(), null, extraEyes = manualEyeRegions(edits))
+        val result = renderPreview(source, 100, 100, layers, edits)
+        assertTrue(luma(result[25 * 100 + 25]) > luma(source[25 * 100 + 25]))
+        assertTrue((result[75 * 100 + 75] and 255) > (source[75 * 100 + 75] and 255))
+        assertEquals(source[50 * 100 + 50], result[50 * 100 + 50])
+        assertEquals(edits, Edits.decode(edits.encode()))
+    }
+
+    @Test fun detectedAreaSuppressionRoundTripsAndIsTypeSpecific() {
+        val face = DetectedArea(DetectedAreaKind.Face, .1f, .1f, .4f, .5f)
+        val eye = DetectedArea(DetectedAreaKind.Eyes, .2f, .2f, .3f, .3f)
+        val edits = Edits(suppressed = listOf(face, eye))
+        assertEquals(edits, Edits.decode(edits.encode()))
+        assertTrue(isSuppressed(face, edits.suppressed))
+        assertTrue(isSuppressed(eye, edits.suppressed))
+        assertFalse(isSuppressed(eye, listOf(face)))
+        assertEquals(Edits(), Edits.decode("Suppress=Face,NaN,0,1,1"))
+    }
+
+    @Test fun rejectedFaceRegionsRoundTripAndDoNotRejectOtherFaces() {
+        val region = floatArrayOf(.1f, .1f, .4f, .4f)
+        val encoded = withFaceExclusions(withFaceMarks("Exposure=10", listOf(floatArrayOf(.6f, .6f, .8f, .8f))), listOf(region))
+        assertArrayEquals(region, faceExclusions(encoded).single(), .001f)
+        assertEquals(1, faceMarks(encoded).size)
+        assertTrue(faceIsExcluded(floatArrayOf(.2f, .2f, .3f, .3f), faceExclusions(encoded)))
+        assertFalse(faceIsExcluded(floatArrayOf(.6f, .6f, .8f, .8f), faceExclusions(encoded)))
+    }
+
+    @Test fun specificFeedbackOnlyModeratesRequestedAutomaticControls() {
+        val edits = Edits.of(Tool.Exposure to 50, Tool.Shadows to 20, Tool.Warmth to -20, Tool.Vibrance to 40, Tool.Sharpness to 30)
+        val darker = applySpecificFeedback(edits, 2, 0, 0)
+        assertEquals(40, darker[Tool.Exposure]); assertEquals(16, darker[Tool.Shadows]); assertEquals(40, darker[Tool.Vibrance])
+        val color = applySpecificFeedback(edits, 0, 2, 0)
+        assertEquals(-16, color[Tool.Warmth]); assertEquals(32, color[Tool.Vibrance]); assertEquals(50, color[Tool.Exposure])
+        assertEquals(15, applySpecificFeedback(edits, 0, 0, 20)[Tool.Sharpness])
+        assertEquals(edits, applySpecificFeedback(edits, 0, 0, 0))
+    }
+
     @Test fun zeroSlidersKeepEveryPixel() = assertArrayEquals(pixels, render(Edits()))
 
     @Test fun faceLightBrightensFaceButNotBackground() {
@@ -45,6 +162,19 @@ class PhotoEngineTest {
         val out = render(Edits.of(Tool.BackVibrance to 80))
         assertTrue(field(out).map(::chroma).average() > field(pixels).map(::chroma).average() * 1.25)
         assertEquals(cheek(pixels).map(::chroma).average(), cheek(out).map(::chroma).average(), 2.0)
+    }
+
+    @Test fun bodyUsesBackgroundTreatmentAndFaceEditsStayOnFace() {
+        val body = 180 * w + w / 2
+        val faceCenter = 100 * w + w / 2
+        val mask = FloatArray(w * h) { i -> if (i % w in w / 3..w * 2 / 3) 1f else 0f }
+        val source = IntArray(w * h) { rgb(110, 145, 95) }
+        val photo = PhotoLayers(source, w, h, listOf(face), mask)
+        assertTrue(photo.subject!![body] > .9f)
+        assertTrue(photo.background!![body] > .9f)
+        assertTrue(photo.background!![faceCenter] < .1f)
+        val faceEdit = renderPreview(source, w, h, photo, Edits.of(Tool.FaceLight to 80, Tool.SkinTone to 80))
+        assertEquals(source[body], faceEdit[body])
     }
 
     @Test fun eyesGetBrighter() {
@@ -79,10 +209,9 @@ class PhotoEngineTest {
         assertEquals(1, layers.scene.faces)
         assertEquals(Style.PortraitNature, resolveStyle(Style.Auto, layers.scene))
         val edits = autoEdits(Style.Auto, layers.scene)
-        assertTrue(edits[Tool.FaceLight] >= 30 && edits[Tool.SkinSmooth] > 0 && edits[Tool.Eyes] > 0)
+        assertTrue(listOf(Tool.FaceLight, Tool.FaceHaze, Tool.SkinSmooth, Tool.SkinTone, Tool.Eyes).all { edits[it] == 0 })
         assertTrue(edits[Tool.BackVibrance] > 0 && edits[Tool.BackSharpness] > 0)
         assertEquals(0, edits[Tool.Vibrance])
-        assertTrue(autoEdits(Style.Auto, layers.scene.copy(faceLuma = 150))[Tool.FaceLight] < edits[Tool.FaceLight])
         val landscape = autoEdits(Style.Auto, SceneInfo(mean = 110, low = 20, high = 220, natureShare = 60))
         assertTrue(landscape[Tool.BackVibrance] > 0)
         assertEquals(0, landscape[Tool.SkinSmooth])
@@ -132,7 +261,7 @@ class PhotoEngineTest {
                 rgb(c(16, 48), c(8, 52), c(0, 80)) } else p }
         val l = PhotoLayers(hazy, w, h, listOf(face), person)
         assertTrue("${l.scene}", l.scene.faceVeil > 40)
-        val edits = autoEdits(Style.Auto, l.scene); assertTrue(edits[Tool.FaceHaze] > 0)
+        assertEquals(0, autoEdits(Style.Auto, l.scene)[Tool.FaceHaze])
         val out = renderPreview(hazy, w, h, l, Edits.of(Tool.FaceHaze to 80))
         fun blue(p: IntArray) = area(p, 120, 45, 3).map { (it and 255) - (it ushr 16 and 255) }.average()
         assertTrue("${blue(hazy)} -> ${blue(out)}", blue(out) < blue(hazy) * 0.6)
@@ -145,7 +274,7 @@ class PhotoEngineTest {
         fun photo(socket: Int) = IntArray(w * h) { i -> val dx = i % w - x; val dy = i / w - y
             if (dx * dx + dy * dy * 3 < 60) rgb(70, 90, 130) else if (kotlin.math.abs(dx) < 24 && kotlin.math.abs(dy) < 14) socket else pixels[i] }
         fun blue(p: IntArray) = area(p, x, y, 2).map { (it and 255) - (it ushr 16 and 255) }.average()
-        val edits = autoEdits(Style.Auto, layers.scene)
+        val edits = Edits.of(Tool.SkinTone to 30)
         val tinted = photo(rgb(52, 54, 78)); val brown = photo(rgb(62, 44, 36))
         fun after(p: IntArray) = renderPreview(p, w, h, PhotoLayers(p, w, h, listOf(face), person), edits)
         assertTrue("tinted ${blue(tinted)} -> ${blue(after(tinted))}", blue(after(tinted)) < blue(tinted) * 0.75)

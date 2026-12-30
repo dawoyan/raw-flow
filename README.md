@@ -1,6 +1,6 @@
 # RawFlow Mobile
 
-Android 12+ photo import, local enhancement, and export for Sony camera and phone images. Application ID: `com.davoyans.rawflow`. Version 0.5.4 is a development preview pending device verification.
+Android 12+ photo import, local enhancement, and export for Sony camera and phone images. Application ID: `com.davoyans.rawflow`. Version 0.5.10 is a development preview pending device verification.
 
 ## Features
 
@@ -12,6 +12,7 @@ Android 12+ photo import, local enhancement, and export for Sony camera and phon
 - Optional local preference learning from 👍/👎 answers adjusts future correction strength for photos with similar brightness and the same style. It only reduces strength, can be reset, and does not retrain Gemma.
 - Manual editor with a live preview: 30 sliders for light, color, detail, face, animal and background, a draggable before/after divider, hold to see the original, pinch zoom, undo, and an overlay showing the areas the detector found.
 - Centered crop and straighten are saved with edits and applied to preview and export.
+- In Face, draw around a false detection with Not a face; the exclusion is saved with that photo and can be restored. For automatic results, specific feedback can moderate future corrections for the same style and brightness; it does not retrain detection.
 - Copy debug info (Settings, photo details, Face and Animal tabs): app version, phone, settings, actions, every detection step with its result and time, and all errors. It stays on the phone until copied and holds no picture content or location.
 - Looks (AI Auto, Portrait + Nature, Portrait, Nature, Animals, Bright, Vivid, Natural, Black and white) set those same sliders from what was measured in the photo, so every automatic change is visible and can be adjusted. The exported photo lists what was found and changed.
 - Cats, dogs, birds, horses and other animals are recognized on the phone. Their fur gets clearer instead of smoothed, dark fur opens up while black stays black, colors get richer and eyes get clearer; people next to them keep their own treatment. The animal face is found by the same hand-written search as in Smart Cam; when it finds no face, only the body is improved.

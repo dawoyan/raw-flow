@@ -52,5 +52,34 @@ class LocalLearning(context: Context) {
         val key = bucket(style, mean)
         return learnedStrength(base, prefs.getInt("${key}_before", 0), prefs.getInt("${key}_after", 0))
     }
+    private fun specificKey(photo: Photo, reason: String) = "specific_${photo.sha256}_${photo.revision}_$reason"
+    @Synchronized fun specificSelected(photo: Photo, reason: String) = prefs.getBoolean(specificKey(photo, reason), false)
+    @Synchronized fun toggleSpecific(photo: Photo, reason: String) {
+        require(reason in listOf("bright", "colors", "look"))
+        val mean = photo.analysis.substringBefore(",").toDoubleOrNull()?.takeIf { it in 0.0..255.0 } ?: return
+        if (photo.edits.isNotEmpty() || photo.analysis.split(",").getOrNull(7) != "1") return
+        val selected = specificSelected(photo, reason)
+        val key = "specific_count_${bucket(photo.style, mean)}_$reason"
+        prefs.edit().putBoolean(specificKey(photo, reason), !selected)
+            .putInt(key, (prefs.getInt(key, 0) + if (selected) -1 else 1).coerceAtLeast(0)).apply()
+        _revision.value++
+    }
+    @Synchronized fun applySpecific(style: String, mean: Double, edits: Edits): Edits {
+        val prefix = "specific_count_${bucket(style, mean)}_"
+        return applySpecificFeedback(edits, prefs.getInt(prefix + "bright", 0), prefs.getInt(prefix + "colors", 0), prefs.getInt(prefix + "look", 0))
+    }
     @Synchronized fun reset() { prefs.edit().clear().apply(); _revision.value++ }
+}
+
+/** Specific feedback moderates future automatic edits, never manual settings. */
+fun applySpecificFeedback(edits: Edits, tooBright: Int, wrongColors: Int, wrongLook: Int): Edits {
+    fun factor(count: Int) = (1f - count.coerceIn(0, 5) * .1f).coerceAtLeast(.5f)
+    var result = edits.scaled((factor(wrongLook) * 100).roundToInt())
+    for (tool in listOf(Tool.Exposure, Tool.Shadows, Tool.Whites, Tool.FaceLight, Tool.AnimalLight, Tool.BackLight)) {
+        if (result[tool] > 0) result = result.with(tool, (result[tool] * factor(tooBright)).roundToInt())
+    }
+    for (tool in listOf(Tool.Warmth, Tool.Tint, Tool.Vibrance, Tool.Saturation, Tool.AnimalColor, Tool.BackVibrance, Tool.BackSaturation)) {
+        result = result.with(tool, (result[tool] * factor(wrongColors)).roundToInt())
+    }
+    return result
 }

@@ -1,4 +1,17 @@
 <resources>
+    <string name="not_face">Not a face</string>
+    <string name="not_face_hint">Draw around the area that is not a face.</string>
+    <string name="restore_faces">Restore rejected faces</string>
+    <string name="feedback_specific_hint">What should improve next time for similar photos and this style?</string>
+    <string name="feedback_bright">Too bright</string>
+    <string name="feedback_colors">Wrong colors</string>
+    <string name="feedback_look">Wrong look</string>
+
+    <string name="group_gradient">Gradient</string>
+    <string name="gradient_draw">Drag gradient</string>
+    <string name="gradient_hint">Drag from the area to adjust toward the area to leave unchanged.</string>
+    <string name="gradient_remove">Remove gradient</string>
+
     <string name="group_geometry">Crop</string>
     <string name="crop_amount">Centered crop: %1$d%%</string>
     <string name="straighten_amount">Straighten: %1$.1f°</string>
@@ -25,6 +38,7 @@
     <string name="failed">Failed</string>
     <string name="cancelled">Cancelled</string>
     <string name="newest">Newest</string>
+    <string name="sort_name">Name</string>
     <string name="oldest">Oldest</string>
     <string name="empty_library">Your library is empty</string>
     <string name="empty_hint">Import JPEG or HEIF photos from your camera or phone.</string>
@@ -232,4 +246,45 @@
     <string name="delete_no_access">RawFlow needs access to all photos to delete them from the phone. Nothing was deleted.</string>
     <string name="delete_declined">Nothing was deleted.</string>
     <string name="delete_missing">Not found in the phone\'s gallery: %1$d</string>
+    <string name="group_local_areas">Local areas</string>
+    <string name="local_area_hint">Draw a rectangle on the photo, then adjust its effects.</string>
+    <string name="local_area_draw">Draw area</string>
+    <string name="local_area_number">Area %1$d</string>
+    <string name="local_area_density">Density: %1$d%%</string>
+    <string name="local_area_remove">Remove area</string>
+    <string name="area_object">Object</string>
+    <string name="area_animal">Animal</string>
+    <string name="area_nature">Nature</string>
+    <string name="area_sky">Sky</string>
+    <string name="area_smaller">Smaller</string>
+    <string name="area_larger">Larger</string>
+    <string name="area_choose_type">Choose area type</string>
+    <string name="area_suggesting">Checking the drawn area…</string>
+    <string name="area_suggestion">Suggestion: %1$s (%2$d%%). Choose a type below.</string>
+    <string name="area_no_suggestion">No type suggested. Choose one below.</string>
+    <string name="area_texture">Texture</string>
+    <string name="area_dehaze">Dehaze</string>
+    <string name="area_face">Face</string>
+    <string name="area_eyes">Eyes</string>
+    <string name="area_accept_suggestion">Use suggestion</string>
+    <string name="area_accept_box">Use suggestion and detected box</string>
+    <string name="area_face_suggestion">Face detected. Choose a type below.</string>
+    <string name="area_teeth">Teeth whitening</string>
+    <string name="area_change_type">Change type</string>
+    <string name="area_subject">Subject</string>
+    <string name="crop_left">Left edge: %1$d%%</string>
+    <string name="crop_top">Top edge: %1$d%%</string>
+    <string name="crop_right">Right edge: %1$d%%</string>
+    <string name="crop_bottom">Bottom edge: %1$d%%</string>
+    <string name="reference_face_title">Clear face using a reference</string>
+    <string name="reference_face_description">Select a clearer photo and choose the corresponding face. This experimental adjustment adds subtle detail; review the result carefully. The saved copy is limited to 4096 pixels on its longest side.</string>
+    <string name="reference_face_target">Choose the face to improve</string>
+    <string name="reference_face_choose_photo">Choose a clearer photo</string>
+    <string name="reference_face_choose_person">Choose the matching face</string>
+    <string name="reference_face_not_found">No face found. Try a clearer, front-facing photo.</string>
+    <string name="reference_face_preview">Preview face detail</string>
+    <string name="reference_face_review">Compare carefully. The adjustment may be subtle and can introduce misplaced detail.</string>
+    <string name="reference_face_save">Save a new image</string>
+    <string name="reference_face_saved">Saved a new image in Pictures/RawFlow.</string>
+    <string name="reference_face_failed">Could not process this photo.</string>
 </resources>

@@ -1,0 +1,41 @@
+# Codex changelog
+
+## Unreleased — Android quality upgrade (in progress)
+
+- Started Step 1 with a standalone grayscale Sobel energy and gradient-direction measurement. It makes no quality or rejection decisions and is not connected to the app.
+- UNVERIFIED: real-photo sharpness, noise compensation, motion/focus classification, and device performance. Representative labeled fixtures are missing.
+- Existing ML Kit and model download paths remain in the app and do not yet satisfy the requested offline-only rule. Do not treat this work as an offline-only build.
+- Verified the standalone measurement with four synthetic JVM tests using Gradle offline. No debug APK was built for this incomplete step.
+
+## Unreleased — AI areas overlay
+
+- Removed the green whole-frame background fallback from the AI areas overlay. Undetected pixels are transparent; detected eye, lip, skin and animal masks retain their colors. Photo rendering masks are unchanged.
+- Verified three synthetic JVM tests and one Android emulator bitmap test. Dog detection and the supplied screenshot's source photo remain UNVERIFIED; the screenshot is not the original photo.
+- The existing app still contains ML Kit and a model-download path and therefore does not meet the offline-only requirement. No detector was invoked in the new emulator test.
+
+## Unreleased — TODO progress
+
+- The post-merge JVM unit suite passed offline. The physical-phone checklist remains open.
+- Added an isolated gray-point calculation with guards for clipped, dark and strongly colored 5 × 5 patches, plus four synthetic JVM tests. This is not connected to the editor; its thresholds and real-photo results are UNVERIFIED. Auto white balance, the touch picker, magnifier and reset UI remain outstanding.
+
+## Unreleased — crop and face feedback
+
+- Added independent left, top, right and bottom crop-edge controls, persisted with edits and used for preview, export and coordinate mapping. Existing centered crop and straighten settings remain readable. Edge sliders do not yet provide draggable crop handles or aspect-ratio presets.
+- Disabled automatic face-specific smoothing, tone, lighting, haze and eye adjustments for newly generated looks. The global color recipe is unchanged; previously saved edits are preserved and may still contain the earlier face adjustments.
+- The complete JVM suite and an asymmetric bitmap crop test on an Android 14 emulator passed. Crop controls and face appearance on real portraits remain UNVERIFIED.
+
+## Unreleased — reference face investigation
+
+- Added an optional emulator diagnostic using Android's built-in offline `android.media.FaceDetector`; user-supplied fixture images are not bundled. On the supplied 960×1280 target and 964×1280 reference, the detector found one face in each, with approximately 23 and 184 pixels of eye spacing, respectively.
+- Reference-guided detail alignment, identity-preserving enhancement and its UI are not implemented. Enhancement quality and performance remain UNVERIFIED. The production editor still uses ML Kit elsewhere and does not yet comply with the offline-only requirement.
+
+## Unreleased — reference face prototype
+
+- Added an experimental, offline Android reference-detail prototype using the platform face detector and bounded luminance-detail transfer. It is not connected to the app UI or export pipeline.
+- Ran the prototype on the supplied images on an Android 14 emulator and saved `Results/face-reference-candidate.png`. Changes were confined to the detected face region, with channel changes no larger than 5/255. Visual inspection showed only a subtle change; meaningful deblurring and identity/expression preservation are UNVERIFIED. This is not a completed feature.
+
+## Unreleased — choose a face reference
+
+- Added an experimental screen from the photo viewer to select a clearer reference photo, select a detected reference and target face, compare the face crop and whole image, and save a new PNG. Original inputs are not overwritten. The saved image is capped at 4096 pixels on its longest side and 12 megapixels.
+- Uses Android's platform face detector for this workflow and runs decoding, detection, detail processing and saving away from the UI thread. It does not identify people: the user selects corresponding detected faces.
+- Offline JVM suite and three Android emulator tests passed with the user's two photos, including selecting the reference thumbnail, preview, comparison and saving. The test injects the reference file rather than driving Android's document picker; picker integration is UNVERIFIED. The enhancement remains subtle, and true deblurring and identity/pose fidelity are UNVERIFIED. Existing unrelated ML Kit/download code remains in the app.

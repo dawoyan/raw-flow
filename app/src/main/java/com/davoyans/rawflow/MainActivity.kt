@@ -255,6 +255,7 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars = !dark
                 }
             }
+            var sonyCamera by rememberSaveable { mutableStateOf(false) }
             MaterialTheme(colorScheme = if (dark) darkColorScheme(
                 primary = Color(0xFFFFB77D), onPrimary = Color(0xFF4A2608),
                 background = Color(0xFF111419), surface = Color(0xFF171C23),
@@ -264,10 +265,11 @@ class MainActivity : ComponentActivity() {
                 background = Color(0xFFF5F6F8), surface = Color.White,
                 surfaceVariant = Color(0xFFE4E8EF), onSurface = Color(0xFF17212C)
             )) {
-                LibraryScreen(
+                if (sonyCamera) SonyCameraScreen(onClose = { sonyCamera = false }, onImport = { imports(it) }) else LibraryScreen(
                     photos, stacks, preferences, importing, app.thumbnails, gemma, app.learning,
                     onImport = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     onFiles = { files.launch(arrayOf("image/*")) },
+                    onSonyCamera = { sonyCamera = true },
                     onChange = { app.settings.change(it.style, it.maxEdge, it.paused, it.keepGps, it.strength); if (!it.paused) { app.schedule(); app.scheduleStacks() } },
                     onCancel = { id -> scope.launch { app.db.photos().cancel(id); app.schedule() } },
                     onCreateStack = { base, others, strength, region ->
@@ -421,7 +423,7 @@ internal fun styleLabel(value: String): Int = when (value) {
 @Composable
 internal fun LibraryScreen(
     photos: List<Photo>, stacks: List<StackJob>, prefs: Preferences, importing: ImportStatus, cache: ThumbnailCache, gemma: GemmaStatus, learning: LocalLearning,
-    onImport: () -> Unit, onFiles: () -> Unit, onChange: (Preferences) -> Unit,
+    onImport: () -> Unit, onFiles: () -> Unit, onSonyCamera: () -> Unit = {}, onChange: (Preferences) -> Unit,
     onCancel: (Long) -> Unit, onRequeue: (Photo, String, Int) -> Unit,
     onCreateStack: (Photo, List<Photo>, Int, ProtectedRegion?) -> Unit,
     onCancelStack: (Long) -> Unit, onRetryStack: (Long) -> Unit, onRemoveStack: (Long) -> Unit,
@@ -432,8 +434,7 @@ internal fun LibraryScreen(
     onEdit: (Photo, String, String, Boolean) -> Unit = { _, _, _, _ -> }, batch: BatchActions = remember { BatchActions() }
 ) {
     var filter by rememberSaveable { mutableStateOf("All") }
-    var query by rememberSaveable { mutableStateOf("") }
-    var newest by rememberSaveable { mutableStateOf(true) }
+    var sortOrder by rememberSaveable { mutableIntStateOf(0) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf<Long?>(null) }
     var selectedStack by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -455,11 +456,15 @@ internal fun LibraryScreen(
     val ratings = remember(photos, votes) { photos.associate { it.id to learning.choice(it) } }
     val chosen = remember(photos, picked) { picked.toSet().let { ids -> photos.filter { it.id in ids && it.state != "Removing" } } }
     val chosenIds = remember(chosen) { chosen.map { it.id }.toSet() }
-    val visible = remember(photos, filter, query, newest, onlyPicked, chosenIds) {
-        if (onlyPicked) photos.filter { it.id in chosenIds }.let { if (newest) it else it.reversed() } else photos.filter { photo ->
+    val visible = remember(photos, filter, sortOrder, onlyPicked, chosenIds) {
+        val filtered = if (onlyPicked) photos.filter { it.id in chosenIds } else photos.filter { photo ->
             (filter == "All" || (filter == "Queue" && photo.active) || photo.state == filter)
-                && (query.isBlank() || photo.displayName.contains(query.trim(), ignoreCase = true))
-        }.let { if (newest) it else it.reversed() }
+        }
+        when (sortOrder) {
+            1 -> filtered.reversed()
+            2 -> filtered.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.displayName })
+            else -> filtered
+        }
     }
     val selectedStackJob = stacks.firstOrNull { it.id == selectedStack && it.state == "Ready" }
     if (selectedStackJob != null) {
@@ -492,8 +497,7 @@ internal fun LibraryScreen(
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
             BackHandler(enabled = picking) { stopPicking() }
             if (picking) {
-                // Groups follow the search text, so nothing outside the shown search is ever selected.
-                val found = remember(photos, query) { photos.filter { query.isBlank() || it.displayName.contains(query.trim(), ignoreCase = true) } }
+                val found = photos
                 SelectionHeader(chosen.size, Pick.entries.associateWith { pick -> found.count { pick.matches(it, ratings[it.id]) } }, onlyPicked, { onlyPicked = it },
                     onPick = { pick -> filter = "All"; onlyPicked = false; picked = found.filter { pick.matches(it, ratings[it.id]) }.map { it.id } }, onClose = ::stopPicking)
             } else Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -507,7 +511,7 @@ internal fun LibraryScreen(
                 }
                 TextButton(onClick = { settings = true }) { Text(stringResource(R.string.settings)) }
             }
-            val visibleStacks = if (selectingStack || picking || query.isNotBlank()) emptyList() else stacks.filter {
+            val visibleStacks = if (selectingStack || picking) emptyList() else stacks.filter {
                 filter == "All" || (filter == "Queue" && it.active) || it.state == filter
             }
             // Stays in place while the photos scroll, so Continue is always reachable.
@@ -534,6 +538,7 @@ internal fun LibraryScreen(
                             }
                             OutlinedButton(onClick = onFiles, enabled = !importing.running) { Text(stringResource(R.string.browse_files)) }
                         }
+                        if (!picking) OutlinedButton(onClick = onSonyCamera, modifier = Modifier.fillMaxWidth()) { Text("Import from Sony camera") }
                         if (!selectingStack && !picking) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { picking = true }, modifier = Modifier.weight(1f), enabled = photos.isNotEmpty()) { Text(stringResource(R.string.select)) }
                             OutlinedButton(onClick = { selectingStack = true; selection = emptyList(); mainPhoto = null }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.stack_make)) }
@@ -567,12 +572,6 @@ internal fun LibraryScreen(
                                 }
                             }
                         }
-                        OutlinedTextField(
-                            value = query, onValueChange = { query = it }, singleLine = true,
-                            modifier = Modifier.fillMaxWidth(), placeholder = { Text(stringResource(R.string.search)) },
-                            trailingIcon = { if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text("×") } },
-                            shape = RoundedCornerShape(14.dp)
-                        )
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 filters.forEach { value ->
@@ -581,8 +580,8 @@ internal fun LibraryScreen(
                             }
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            TextButton(onClick = { newest = !newest }) {
-                                Text(stringResource(if (newest) R.string.newest else R.string.oldest))
+                            TextButton(onClick = { sortOrder = (sortOrder + 1) % 3 }) {
+                                Text(stringResource(when (sortOrder) { 1 -> R.string.oldest; 2 -> R.string.sort_name; else -> R.string.newest }))
                             }
                             TextButton(onClick = { list = !list; viewPrefs.edit().putBoolean("list", list).apply() }, modifier = Modifier.testTag("view-toggle")) {
                                 Text(stringResource(if (list) R.string.view_grid else R.string.view_list))
@@ -859,6 +858,14 @@ internal fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences
                             FilterChip(selected = feedback == "before", onClick = { learning.vote(photo, false) }, label = { Text("👎 " + stringResource(R.string.dislike)) })
                         }
                         Text(stringResource(R.string.learning_hint), style = MaterialTheme.typography.bodySmall)
+                        if (photo.edits.isEmpty() && photo.analysis.split(",").getOrNull(7) == "1") {
+                            Text(stringResource(R.string.feedback_specific_hint), style = MaterialTheme.typography.bodySmall)
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("bright" to R.string.feedback_bright, "colors" to R.string.feedback_colors, "look" to R.string.feedback_look).forEach { (reason, label) ->
+                                    FilterChip(selected = learning.specificSelected(photo, reason), onClick = { learning.toggleSpecific(photo, reason) }, label = { Text(stringResource(label)) })
+                                }
+                            }
+                        }
                     }
                 } else {
                     Text(stringResource(R.string.before), style = MaterialTheme.typography.titleSmall)
@@ -868,6 +875,12 @@ internal fun PhotoViewer(photo: Photo, cache: ThumbnailCache, prefs: Preferences
                 }
                 if (!isStack && !photo.active && photo.state != "Removing") Button(onClick = onEdit, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                     enabled = photo.state != "Cancelled" || photo.outputUri == null) { Text(stringResource(R.string.edit_photo)) }
+                if (!isStack && !photo.active && photo.state != "Removing") {
+                    val context = LocalContext.current
+                    OutlinedButton(onClick = { context.startActivity(Intent(context, ReferenceFaceActivity::class.java).putExtra("target_path", photo.path)) }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.reference_face_title))
+                    }
+                }
                 if (photo.state == "Ready") AppliedReport(photo)
                 DebugButton()
                 Text(stringResource(stateLabel(photo.state)), style = MaterialTheme.typography.titleMedium)

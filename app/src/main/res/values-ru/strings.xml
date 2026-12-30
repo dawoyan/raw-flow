@@ -1,4 +1,17 @@
 <resources>
+    <string name="not_face">Это не лицо</string>
+    <string name="not_face_hint">Обведите область, где нет лица.</string>
+    <string name="restore_faces">Восстановить отклонённые лица</string>
+    <string name="feedback_specific_hint">Что улучшить в следующий раз для похожих фото и этого стиля?</string>
+    <string name="feedback_bright">Слишком ярко</string>
+    <string name="feedback_colors">Неверные цвета</string>
+    <string name="feedback_look">Не тот стиль</string>
+
+    <string name="group_gradient">Градиент</string>
+    <string name="gradient_draw">Нарисовать градиент</string>
+    <string name="gradient_hint">Проведите от области коррекции к области без изменений.</string>
+    <string name="gradient_remove">Удалить градиент</string>
+
     <string name="group_geometry">Кадр</string>
     <string name="crop_amount">Обрезка от центра: %1$d%%</string>
     <string name="straighten_amount">Выпрямление: %1$.1f°</string>
@@ -25,6 +38,7 @@
     <string name="failed">Ошибка</string>
     <string name="cancelled">Отменено</string>
     <string name="newest">Новые</string>
+    <string name="sort_name">Имя</string>
     <string name="oldest">Старые</string>
     <string name="empty_library">Медиатека пуста</string>
     <string name="empty_hint">Импортируйте JPEG или HEIF с камеры или телефона.</string>
@@ -234,4 +248,45 @@
     <string name="delete_no_access">Чтобы удалять фото с телефона, RawFlow нужен доступ ко всем фото. Ничего не удалено.</string>
     <string name="delete_declined">Ничего не удалено.</string>
     <string name="delete_missing">Не найдено в галерее телефона: %1$d</string>
+    <string name="group_local_areas">Локальные области</string>
+    <string name="local_area_hint">Нарисуйте прямоугольник на фото и настройте эффекты.</string>
+    <string name="local_area_draw">Нарисовать область</string>
+    <string name="local_area_number">Область %1$d</string>
+    <string name="local_area_density">Плотность: %1$d%%</string>
+    <string name="local_area_remove">Удалить область</string>
+    <string name="area_object">Объект</string>
+    <string name="area_animal">Животное</string>
+    <string name="area_nature">Природа</string>
+    <string name="area_sky">Небо</string>
+    <string name="area_smaller">Меньше</string>
+    <string name="area_larger">Больше</string>
+    <string name="area_choose_type">Выберите тип области</string>
+    <string name="area_suggesting">Проверяем выделенную область…</string>
+    <string name="area_suggestion">Предложение: %1$s (%2$d%%). Выберите тип ниже.</string>
+    <string name="area_no_suggestion">Нет предложений. Выберите тип ниже.</string>
+    <string name="area_texture">Текстура</string>
+    <string name="area_dehaze">Удаление дымки</string>
+    <string name="area_face">Лицо</string>
+    <string name="area_eyes">Глаза</string>
+    <string name="area_accept_suggestion">Использовать предложение</string>
+    <string name="area_accept_box">Использовать предложение и найденную рамку</string>
+    <string name="area_face_suggestion">Обнаружено лицо. Выберите тип ниже.</string>
+    <string name="area_teeth">Отбеливание зубов</string>
+    <string name="area_change_type">Изменить тип</string>
+    <string name="area_subject">Объект съёмки</string>
+    <string name="crop_left">Левый край: %1$d%%</string>
+    <string name="crop_top">Верхний край: %1$d%%</string>
+    <string name="crop_right">Правый край: %1$d%%</string>
+    <string name="crop_bottom">Нижний край: %1$d%%</string>
+    <string name="reference_face_title">Улучшить лицо по образцу</string>
+    <string name="reference_face_description">Выберите более чёткое фото и соответствующее лицо. Это экспериментальная обработка: внимательно проверьте результат. Длинная сторона сохранённой копии ограничена 4096 пикселями.</string>
+    <string name="reference_face_target">Выберите лицо для улучшения</string>
+    <string name="reference_face_choose_photo">Выбрать более чёткое фото</string>
+    <string name="reference_face_choose_person">Выберите соответствующее лицо</string>
+    <string name="reference_face_not_found">Лицо не найдено. Попробуйте более чёткое фото анфас.</string>
+    <string name="reference_face_preview">Предпросмотр деталей лица</string>
+    <string name="reference_face_review">Внимательно сравните результат. Изменение может быть незаметным или добавить неверные детали.</string>
+    <string name="reference_face_save">Сохранить новое изображение</string>
+    <string name="reference_face_saved">Новое изображение сохранено в Pictures/RawFlow.</string>
+    <string name="reference_face_failed">Не удалось обработать фото.</string>
 </resources>

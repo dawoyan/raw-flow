@@ -28,20 +28,32 @@ private const val DETECT_SECONDS = 20L
  * which pixels belong to a person, and where the animals and their faces are. [marks] are faces the user pointed out, as
  * left, top, right, bottom fractions. Blocking; call from a background thread.
  */
-fun analyzePhoto(photo: Bitmap, marks: List<FloatArray> = emptyList()): PhotoLayers {
+fun analyzePhoto(photo: Bitmap, marks: List<FloatArray> = emptyList(), exclusions: List<FloatArray> = emptyList(), suppressed: List<DetectedArea> = emptyList(), extraEyes: List<FloatArray> = emptyList(), forcedFaces: List<FloatArray> = emptyList(), includeGeneric: Boolean = false): PhotoLayers {
     val (w, h) = targetDimensions(photo.width, photo.height, MAP_EDGE)
     val small = Bitmap.createScaledBitmap(photo, w, h, true)
     try {
         val pixels = IntArray(w * h)
         small.getPixels(pixels, 0, w, 0, 0, w, h)
         val found = logged("faces", "search", marks.map { it to typicalFace(it) }, { "${it.size} used" }) { findFaces(photo, marks) }
-        val faces = found.map { it.second }
-        val people = found.map { (m, _) -> RectF(m[0], m[1], m[2], m[3]) }
+            .filterNot { (box, _) -> faceIsExcluded(box, exclusions) || isSuppressed(DetectedArea(DetectedAreaKind.Face, box[0], box[1], box[2], box[3]), suppressed) }
+        val manual = forcedFaces.filter { m -> found.none { (box, _) -> (m[0] + m[2]) / 2 in box[0]..box[2] && (m[1] + m[3]) / 2 in box[1]..box[3] } }.map { it to typicalFace(it) }
+        val allFaces = found + manual
+        val faces = allFaces.map { (_, shape) -> FaceShape(shape.oval, shape.eyes.filterNot { eye -> polygonArea(DetectedAreaKind.Eyes, eye)?.let { isSuppressed(it, suppressed) } == true }, shape.mouth, shape.lips, shape.brows) }
+        val people = allFaces.map { (m, _) -> RectF(m[0], m[1], m[2], m[3]) }
         val boxes = people.map { Rect((it.left * w).toInt(), (it.top * h).toInt(), (it.right * w).toInt(), (it.bottom * h).toInt()) }
         // Without a face the whole picture is the scene. The person model is unreliable on landscapes and animals.
         val person = if (faces.isEmpty()) null else logged("faces", "person outline", null, { if (it == null) "not usable" else "found" }) { findPeople(small, boxes) }
-        val animals = logged("animals", "search", emptyList<AnimalShape>(), { found -> if (found.isEmpty()) "none" else found.joinToString { "${it.kind}${if (it.head != null) " with face" else ""}" } }) { AnimalFinder.find(photo, people) }
-        return PhotoLayers(pixels, w, h, faces, person, animals).also { DebugLog.add("scene", "${it.scene}") }
+        val animals = logged("animals", "search", emptyList<AnimalShape>(), { found -> if (found.isEmpty()) "none" else found.joinToString { "${it.kind}${if (it.head != null) " with face" else ""}" } }) { AnimalFinder.find(photo, people).filterNot { animal ->
+            val box = animal.body
+            runCatching { isSuppressed(DetectedArea(DetectedAreaKind.Animal, box[0], box[1], box[2], box[3]), suppressed) }.getOrDefault(false)
+        } }
+        val teeth = detectTeethAreas(pixels, w, h, faces).filterNot { isSuppressed(it, suppressed) }
+        val generic = (if (includeGeneric) logged("areas", "object search", emptyList<DetectedArea>(), { "${it.size} found" }) { findGenericAreas(small) } else emptyList())
+            .filterNot { area -> isSuppressed(area, suppressed) || people.any { rect -> rect.contains((area.left + area.right) / 2, (area.top + area.bottom) / 2) } || animals.any { animal ->
+                val box = animal.body; val x = (area.left + area.right) / 2; val y = (area.top + area.bottom) / 2
+                x in box[0]..box[2] && y in box[1]..box[3]
+            } }
+        return PhotoLayers(pixels, w, h, faces, person, animals, extraEyes, generic, teeth).also { DebugLog.add("scene", "${it.scene}") }
     } finally { if (small !== photo) small.recycle() }
 }
 
@@ -205,26 +217,15 @@ private fun shapeFromLandmarks(face: Face, w: Int, h: Int, place: (PointF) -> Po
 }
 
 private fun findPeople(image: Bitmap, faces: List<Rect>): FloatArray? {
-    // People far away are too small for the model in the full picture, so look only where bodies can be.
-    val area = Rect(image.width, image.height, 0, 0)
-    for (f in faces) {
-        area.left = min(area.left, f.left - f.width() * 3); area.right = max(area.right, f.right + f.width() * 3)
-        area.top = min(area.top, f.top - f.height() * 3 / 2); area.bottom = max(area.bottom, f.bottom + f.height() * 8)
-    }
-    area.left = max(0, area.left); area.top = max(0, area.top)
-    area.right = min(image.width, area.right); area.bottom = min(image.height, area.bottom)
-    if (area.width() < 16 || area.height() < 16) return null
-    if (area.width().toLong() * area.height() > image.width.toLong() * image.height * 6 / 10) area.set(0, 0, image.width, image.height)
-    val cut = Bitmap.createBitmap(image, area.left, area.top, area.width(), area.height())
     val segmenter = Segmentation.getClient(SelfieSegmenterOptions.Builder().setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE).build())
     try {
-        val mask = Tasks.await(segmenter.process(InputImage.fromBitmap(cut, 0)), DETECT_SECONDS, TimeUnit.SECONDS)
+        val mask = Tasks.await(segmenter.process(InputImage.fromBitmap(image, 0)), DETECT_SECONDS, TimeUnit.SECONDS)
         val values = mask.buffer.apply { rewind() }.asFloatBuffer()
         val out = FloatArray(image.width * image.height)
-        for (y in 0 until cut.height) {
-            val my = y * mask.height / cut.height
-            for (x in 0 until cut.width) out[(area.top + y) * image.width + area.left + x] =
-                values.get(my * mask.width + x * mask.width / cut.width).coerceIn(0f, 1f)
+        for (y in 0 until image.height) {
+            val my = y * mask.height / image.height
+            for (x in 0 until image.width) out[y * image.width + x] =
+                values.get(my * mask.width + x * mask.width / image.width).coerceIn(0f, 1f)
         }
         // A mask that misses the faces themselves is worse than the simple shape.
         val covered = faces.count { f ->
@@ -232,5 +233,5 @@ private fun findPeople(image: Bitmap, faces: List<Rect>): FloatArray? {
             out[y * image.width + x] > 0.5f
         }
         return out.takeIf { covered * 2 >= faces.size }
-    } finally { segmenter.close(); if (cut !== image) cut.recycle() }
+    } finally { segmenter.close() }
 }

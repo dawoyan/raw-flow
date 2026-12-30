@@ -34,7 +34,7 @@ fun analyzeHistogram(histogram: IntArray): ImageStats {
     )
 }
 
-enum class ToolGroup { Light, Color, Detail, Face, Animal, Background, Geometry }
+enum class ToolGroup { Light, Color, Detail, Face, Animal, Background, Geometry, Gradient, Areas }
 
 /** Stored by position; add new kinds at the end. */
 enum class AnimalKind { Other, Cat, Dog, Bird, Horse }
@@ -48,12 +48,71 @@ enum class Tool(val group: ToolGroup, val min: Int = -100) {
     FaceLight(ToolGroup.Face), FaceHaze(ToolGroup.Face, 0), SkinSmooth(ToolGroup.Face, 0), SkinTone(ToolGroup.Face, 0), Eyes(ToolGroup.Face, 0), Lips(ToolGroup.Face, 0),
     AnimalFur(ToolGroup.Animal, 0), AnimalLight(ToolGroup.Animal), AnimalColor(ToolGroup.Animal), AnimalEyes(ToolGroup.Animal, 0),
     BackVibrance(ToolGroup.Background), BackSaturation(ToolGroup.Background), BackLight(ToolGroup.Background),
-    BackClarity(ToolGroup.Background), BackSharpness(ToolGroup.Background, 0), BackBlur(ToolGroup.Background, 0);
+    BackClarity(ToolGroup.Background), BackSharpness(ToolGroup.Background, 0), BackBlur(ToolGroup.Background, 0),
+    Teeth(ToolGroup.Face, 0);
+}
+
+/** Linear-light channel gains, relative to the camera white balance. */
+data class WhiteBalance(val red: Float = 1f, val green: Float = 1f, val blue: Float = 1f) {
+    init { require(listOf(red, green, blue).all { it.isFinite() && it in 0.25f..4f }) }
+    val isNeutral: Boolean get() = red == 1f && green == 1f && blue == 1f
+}
+
+/** A graduated local adjustment, from full strength at the start to zero at the end. */
+data class GradientEdit(
+    val x1: Float, val y1: Float, val x2: Float, val y2: Float,
+    val exposure: Int = -35, val contrast: Int = 0, val saturation: Int = 0, val clarity: Int = 0
+) {
+    init {
+        require(listOf(x1, y1, x2, y2).all { it.isFinite() && it in 0f..1f })
+        require((x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2) > 0.0001f)
+        require(listOf(exposure, contrast, saturation, clarity).all { it in -100..100 })
+    }
+}
+
+enum class DetectedAreaKind { Face, Eyes, Teeth, Animal, Nature, Sky, Object }
+data class DetectedArea(val kind: DetectedAreaKind, val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    init { require(listOf(left, top, right, bottom).all { it.isFinite() && it in 0f..1f } && right > left && bottom > top) }
+    fun contains(x: Float, y: Float) = x in left..right && y in top..bottom
+}
+
+internal fun polygonArea(kind: DetectedAreaKind, points: FloatArray): DetectedArea? {
+    if (points.size < 6 || points.size % 2 != 0) return null
+    val xs = points.filterIndexed { i, _ -> i % 2 == 0 }; val ys = points.filterIndexed { i, _ -> i % 2 == 1 }
+    return runCatching { DetectedArea(kind, xs.min().coerceIn(0f, 1f), ys.min().coerceIn(0f, 1f), xs.max().coerceIn(0f, 1f), ys.max().coerceIn(0f, 1f)) }.getOrNull()
+}
+
+internal fun isSuppressed(area: DetectedArea, suppressed: List<DetectedArea>): Boolean = suppressed.any {
+    it.kind == area.kind && it.contains((area.left + area.right) / 2, (area.top + area.bottom) / 2)
+}
+
+enum class LocalAreaKind { Object, Animal, Nature, Sky, Face, Eyes, Teeth, Subject }
+
+/** A hand-drawn rectangular adjustment in uncropped image coordinates. */
+data class LocalArea(val left: Float, val top: Float, val right: Float, val bottom: Float,
+    val exposure: Int = 0, val contrast: Int = 0, val saturation: Int = 0, val clarity: Int = 0, val density: Int = 100, val kind: LocalAreaKind = LocalAreaKind.Object,
+    val highlights: Int = 0, val shadows: Int = 0, val warmth: Int = 0, val tint: Int = 0, val texture: Int = 0, val dehaze: Int = 0, val subjectSize: Int = 0) {
+    init {
+        require(listOf(left, top, right, bottom).all { it.isFinite() && it in 0f..1f })
+        require(right > left && bottom > top)
+        require(listOf(exposure, contrast, saturation, clarity, highlights, shadows, warmth, tint, texture, dehaze, subjectSize).all { it in -100..100 } && density in 0..100)
+    }
+    fun weight(x: Float, y: Float): Float {
+        if (x < left || x > right || y < top || y > bottom) return 0f
+        val edge = minOf((x - left) / (right - left), (right - x) / (right - left),
+            (y - top) / (bottom - top), (bottom - y) / (bottom - top))
+        return (edge / 0.1f).coerceIn(0f, 1f) * density / 100f
+    }
 }
 
 /** An immutable set of slider positions. Zero values are never stored, so equal looks compare equal. */
-data class Edits(val values: Map<Tool, Int> = emptyMap(), val crop: Int = 0, val straighten: Int = 0) {
-    val isZero: Boolean get() = values.isEmpty() && crop == 0 && straighten == 0
+/** Amount trimmed from each edge, as a percentage of the centered, straightened image. */
+data class CropEdges(val left: Int = 0, val top: Int = 0, val right: Int = 0, val bottom: Int = 0) {
+    init { require(listOf(left, top, right, bottom).all { it in 0..90 } && left + right <= 90 && top + bottom <= 90) }
+}
+
+data class Edits(val values: Map<Tool, Int> = emptyMap(), val crop: Int = 0, val straighten: Int = 0, val cropEdges: CropEdges = CropEdges(), val whiteBalance: WhiteBalance = WhiteBalance(), val gradient: GradientEdit? = null, val areas: List<LocalArea> = emptyList(), val suppressed: List<DetectedArea> = emptyList()) {
+    val isZero: Boolean get() = values.isEmpty() && crop == 0 && straighten == 0 && cropEdges == CropEdges() && whiteBalance.isNeutral && gradient == null && areas.isEmpty() && suppressed.isEmpty()
     operator fun get(tool: Tool): Int = values[tool] ?: 0
     fun amount(tool: Tool): Float = get(tool) / 100f
     fun with(tool: Tool, value: Int): Edits {
@@ -62,12 +121,46 @@ data class Edits(val values: Map<Tool, Int> = emptyMap(), val crop: Int = 0, val
     }
     fun scaled(percent: Int): Edits = copy(values = values.mapValues { (it.value * percent.coerceIn(0, 100) / 100.0).roundToInt() }.filterValues { it != 0 })
     fun encode(): String = (Tool.entries.filter { it in values }.map { "${it.name}=${values[it]}" } +
-        listOfNotNull(if (crop != 0) "Crop=$crop" else null, if (straighten != 0) "Straighten=$straighten" else null)).joinToString(";")
+        listOfNotNull(if (crop != 0) "Crop=$crop" else null, if (straighten != 0) "Straighten=$straighten" else null,
+            if (cropEdges != CropEdges()) "CropEdges=${cropEdges.left},${cropEdges.top},${cropEdges.right},${cropEdges.bottom}" else null,
+            if (!whiteBalance.isNeutral) "WB=${whiteBalance.red},${whiteBalance.green},${whiteBalance.blue}" else null,
+            gradient?.let { "Gradient=${it.x1},${it.y1},${it.x2},${it.y2},${it.exposure},${it.contrast},${it.saturation},${it.clarity}" }) + areas.map { "Area=${it.left},${it.top},${it.right},${it.bottom},${it.exposure},${it.contrast},${it.saturation},${it.clarity},${it.density},${it.kind.name},${it.highlights},${it.shadows},${it.warmth},${it.tint},${it.texture},${it.dehaze},${it.subjectSize}" } + suppressed.map { "Suppress=${it.kind.name},${it.left},${it.top},${it.right},${it.bottom}" }).joinToString(";")
 
     companion object {
         fun of(vararg pairs: Pair<Tool, Int>): Edits = pairs.fold(Edits()) { edits, (tool, value) -> edits.with(tool, value) }
         /** Unknown or damaged entries are skipped rather than failing the photo. */
         fun decode(text: String): Edits = text.split(";").fold(Edits()) { edits, part ->
+            if (part.startsWith("Suppress=")) {
+                val p = part.substringAfter("=").split(",")
+                val area = if (p.size == 5) runCatching { DetectedArea(DetectedAreaKind.valueOf(p[0]), p[1].toFloat(), p[2].toFloat(), p[3].toFloat(), p[4].toFloat()) }.getOrNull() else null
+                return@fold if (area == null) edits else edits.copy(suppressed = edits.suppressed + area)
+            }
+            if (part.startsWith("Area=")) {
+                val p = part.substringAfter("=").split(",")
+                val area = if (p.size == 9 || p.size == 10 || p.size == 16 || p.size == 17) runCatching { LocalArea(p[0].toFloat(), p[1].toFloat(), p[2].toFloat(), p[3].toFloat(), p[4].toInt(), p[5].toInt(), p[6].toInt(), p[7].toInt(), p[8].toInt(), if (p.size >= 10) LocalAreaKind.valueOf(p[9]) else LocalAreaKind.Object,
+                    if (p.size >= 16) p[10].toInt() else 0, if (p.size >= 16) p[11].toInt() else 0, if (p.size >= 16) p[12].toInt() else 0, if (p.size >= 16) p[13].toInt() else 0, if (p.size >= 16) p[14].toInt() else 0, if (p.size >= 16) p[15].toInt() else 0, if (p.size == 17) p[16].toInt() else 0) }.getOrNull() else null
+                return@fold if (area == null) edits else edits.copy(areas = edits.areas + area)
+            }
+            if (part.startsWith("Gradient=")) {
+                val parts = part.substringAfter("=").split(",")
+                if (parts.size == 8) {
+                    val gradient = runCatching { GradientEdit(parts[0].toFloat(), parts[1].toFloat(), parts[2].toFloat(), parts[3].toFloat(),
+                        parts[4].toInt(), parts[5].toInt(), parts[6].toInt(), parts[7].toInt()) }.getOrNull()
+                    if (gradient != null) return@fold edits.copy(gradient = gradient)
+                }
+                return@fold edits
+            }
+            if (part.startsWith("CropEdges=")) {
+                val parts = part.substringAfter("=").split(",")
+                val edges = if (parts.size == 4) runCatching { CropEdges(parts[0].toInt(), parts[1].toInt(), parts[2].toInt(), parts[3].toInt()) }.getOrNull() else null
+                return@fold if (edges == null) edits else edits.copy(cropEdges = edges)
+            }
+            if (part.startsWith("WB=")) {
+                val channels = part.substringAfter("=").split(",").map { it.toFloatOrNull() }
+                if (channels.size == 3 && channels.all { it != null && it.isFinite() && it in 0.25f..4f })
+                    return@fold edits.copy(whiteBalance = WhiteBalance(channels[0]!!, channels[1]!!, channels[2]!!))
+                return@fold edits
+            }
             val tool = Tool.entries.firstOrNull { it.name == part.substringBefore("=") }
             val value = part.substringAfter("=", "").toIntOrNull()
             if (value == null) edits else when (part.substringBefore("=")) {
@@ -78,6 +171,15 @@ data class Edits(val values: Map<Tool, Int> = emptyMap(), val crop: Int = 0, val
         }
     }
 }
+
+internal fun areaPolygon(area: LocalArea): FloatArray = FloatArray(48) { i ->
+    val angle = (i / 2) * 2.0 * Math.PI / 24
+    if (i % 2 == 0) (area.left + area.right) / 2 + (area.right - area.left) / 2 * kotlin.math.cos(angle).toFloat()
+    else (area.top + area.bottom) / 2 + (area.bottom - area.top) / 2 * kotlin.math.sin(angle).toFloat()
+}
+internal fun manualEyeRegions(edits: Edits): List<FloatArray> = edits.areas.filter { it.kind == LocalAreaKind.Eyes }.map(::areaPolygon)
+
+internal fun manualFaceRegions(edits: Edits): List<FloatArray> = edits.areas.filter { it.kind == LocalAreaKind.Face }.map { floatArrayOf(it.left, it.top, it.right, it.bottom) }
 
 /** Stored for a photo whose sliders were all set to zero by hand, as opposed to "" = let the app decide. */
 const val NO_EDITS = "none"
@@ -128,17 +230,8 @@ fun autoEdits(requested: Style, scene: SceneInfo): Edits {
     val base = Edits.of(Tool.Exposure to (exposure * 50).roundToInt(), Tool.Contrast to contrast,
         Tool.Shadows to shadows, Tool.Highlights to highlights)
 
-    // A face darker than the rest of the picture is backlit and needs its own light. A face that merely has
-    // dark skin in an evenly lit picture gets only the gentle default.
-    // Clear skin and hair have dark parts; when even the darkest are grey, there is haze. Without it the face gets darker.
-    val haze = if (scene.faces == 0) 0 else ((scene.faceVeil - 34) * 1.6).roundToInt().coerceIn(0, 80)
-    val faceLuma = (scene.faceLuma - scene.faceVeil * haze / 100.0 * 0.45).coerceAtLeast(10.0)
-    val lifted = faceLuma * Math.pow(2.0, exposure / 2.2)
-    val backlit = (scene.mean * 1.1 - faceLuma).coerceAtLeast(0.0) * 0.9
-    val underexposed = (100 - lifted).coerceAtLeast(0.0) * 0.7
-    val faceLight = if (scene.faces == 0) 0 else (12 + backlit + underexposed).roundToInt().coerceIn(12, 60)
-    fun Edits.face() = if (scene.faces == 0) this else
-        with(Tool.FaceLight, faceLight).with(Tool.FaceHaze, haze).with(Tool.SkinSmooth, 55).with(Tool.SkinTone, 15).with(Tool.Eyes, 35)
+    // Face-specific retouching is opt-in; the global tone and color recipe stays unchanged.
+    fun Edits.face() = this
     // Dark fur opens up a little; a black animal stays black. Fur is made clearer, never smoothed like skin.
     val animalLight = ((85 - scene.animalLuma * Math.pow(2.0, exposure / 2.2)) * 0.55).roundToInt().coerceIn(0, 32)
     fun Edits.animal() = if (scene.animals == 0) this else
@@ -168,10 +261,20 @@ data class AppliedEdits(val scene: SceneInfo, val style: Style, val edits: Edits
     }
 }
 
-/** Faces the user pointed out, kept behind the slider values as "@left,top,right,bottom" in thousandths of the picture. */
-fun faceMarks(edits: String): List<FloatArray> = edits.split(";").filter { it.startsWith("@") }.mapNotNull { part ->
-    val v = part.drop(1).split(",").mapNotNull { it.toIntOrNull()?.div(1000f) }
+/** Regions are stored in thousandths, alongside the non-destructive edits. */
+private fun markedRegions(edits: String, prefix: String): List<FloatArray> = edits.split(";").filter { it.startsWith(prefix) }.mapNotNull { part ->
+    val v = part.drop(prefix.length).split(",").mapNotNull { it.toIntOrNull()?.div(1000f) }
     if (v.size == 4 && v.all { it in 0f..1f } && v[2] > v[0] && v[3] > v[1]) v.toFloatArray() else null
 }
+fun faceMarks(edits: String): List<FloatArray> = markedRegions(edits, "@")
+fun faceExclusions(edits: String): List<FloatArray> = markedRegions(edits, "!")
 fun withFaceMarks(edits: String, marks: List<FloatArray>): String =
     (listOf(edits) + marks.map { m -> "@" + m.joinToString(",") { (it * 1000).roundToInt().toString() } }).joinToString(";")
+fun withFaceExclusions(edits: String, exclusions: List<FloatArray>): String =
+    (listOf(edits) + exclusions.map { m -> "!" + m.joinToString(",") { (it * 1000).roundToInt().toString() } }).joinToString(";")
+
+/** Reject a detection when its center is inside a user-designated non-face region. */
+fun faceIsExcluded(face: FloatArray, exclusions: List<FloatArray>): Boolean {
+    val x = (face[0] + face[2]) / 2; val y = (face[1] + face[3]) / 2
+    return exclusions.any { x in it[0]..it[2] && y in it[1]..it[3] }
+}

@@ -1,4 +1,17 @@
 <resources>
+    <string name="not_face">Սա դեմք չէ</string>
+    <string name="not_face_hint">Շրջագծեք այն հատվածը, որտեղ դեմք չկա։</string>
+    <string name="restore_faces">Վերականգնել մերժված դեմքերը</string>
+    <string name="feedback_specific_hint">Ի՞նչ բարելավել հաջորդ անգամ նման լուսանկարների և այս ոճի համար։</string>
+    <string name="feedback_bright">Շատ լուսավոր է</string>
+    <string name="feedback_colors">Սխալ գույներ</string>
+    <string name="feedback_look">Սխալ ոճ</string>
+
+    <string name="group_gradient">Գրադիենտ</string>
+    <string name="gradient_draw">Նկարել գրադիենտ</string>
+    <string name="gradient_hint">Քաշեք ուղղվող հատվածից դեպի անփոփոխ հատվածը։</string>
+    <string name="gradient_remove">Հեռացնել գրադիենտը</string>
+
     <string name="group_geometry">Կտրել</string>
     <string name="crop_amount">Կենտրոնական կտրվածք՝ %1$d%%</string>
     <string name="straighten_amount">Ուղղել՝ %1$.1f°</string>
@@ -25,6 +38,7 @@
     <string name="failed">Սխալ</string>
     <string name="cancelled">Չեղարկված</string>
     <string name="newest">Նորերը</string>
+    <string name="sort_name">Անուն</string>
     <string name="oldest">Հները</string>
     <string name="empty_library">Գրադարանը դատարկ է</string>
     <string name="empty_hint">Ներմուծեք JPEG կամ HEIF նկարներ տեսախցիկից կամ հեռախոսից։</string>
@@ -232,4 +246,45 @@
     <string name="delete_no_access">Հեռախոսից ջնջելու համար RawFlow-ին անհրաժեշտ է բոլոր լուսանկարների հասանելիություն։ Ոչինչ չի ջնջվել։</string>
     <string name="delete_declined">Ոչինչ չի ջնջվել։</string>
     <string name="delete_missing">Հեռախոսի պատկերասրահում չի գտնվել՝ %1$d</string>
+    <string name="group_local_areas">Տեղային շրջաններ</string>
+    <string name="local_area_hint">Նկարի վրա ուղղանկյուն գծեք և կարգավորեք ազդեցությունները։</string>
+    <string name="local_area_draw">Գծել շրջան</string>
+    <string name="local_area_number">Շրջան %1$d</string>
+    <string name="local_area_density">Խտություն՝ %1$d%%</string>
+    <string name="local_area_remove">Հեռացնել շրջանը</string>
+    <string name="area_object">Օբյեկտ</string>
+    <string name="area_animal">Կենդանի</string>
+    <string name="area_nature">Բնություն</string>
+    <string name="area_sky">Երկինք</string>
+    <string name="area_smaller">Փոքրացնել</string>
+    <string name="area_larger">Մեծացնել</string>
+    <string name="area_choose_type">Ընտրեք շրջանի տեսակը</string>
+    <string name="area_suggesting">Ստուգվում է նշված շրջանը…</string>
+    <string name="area_suggestion">Առաջարկ՝ %1$s (%2$d%%)։ Ընտրեք տեսակը։</string>
+    <string name="area_no_suggestion">Առաջարկ չկա։ Ընտրեք տեսակը։</string>
+    <string name="area_texture">Հյուսվածք</string>
+    <string name="area_dehaze">Մառախուղի հեռացում</string>
+    <string name="area_face">Դեմք</string>
+    <string name="area_eyes">Աչքեր</string>
+    <string name="area_accept_suggestion">Օգտագործել առաջարկը</string>
+    <string name="area_accept_box">Օգտագործել առաջարկն ու գտնված շրջանակը</string>
+    <string name="area_face_suggestion">Դեմք է հայտնաբերվել։ Ընտրեք տեսակը։</string>
+    <string name="area_teeth">Ատամների սպիտակեցում</string>
+    <string name="area_change_type">Փոխել տեսակը</string>
+    <string name="area_subject">Գլխավոր օբյեկտ</string>
+    <string name="crop_left">Ձախ եզր՝ %1$d%%</string>
+    <string name="crop_top">Վերին եզր՝ %1$d%%</string>
+    <string name="crop_right">Աջ եզր՝ %1$d%%</string>
+    <string name="crop_bottom">Ստորին եզր՝ %1$d%%</string>
+    <string name="reference_face_title">Հստակեցնել դեմքը օրինակով</string>
+    <string name="reference_face_description">Ընտրեք ավելի հստակ լուսանկարն ու համապատասխան դեմքը։ Սա փորձնական մշակում է. ուշադիր ստուգեք արդյունքը։ Պահպանվող պատկերի երկար կողմը սահմանափակվում է 4096 պիքսելով։</string>
+    <string name="reference_face_target">Ընտրեք մշակվող դեմքը</string>
+    <string name="reference_face_choose_photo">Ընտրել ավելի հստակ լուսանկար</string>
+    <string name="reference_face_choose_person">Ընտրեք համապատասխան դեմքը</string>
+    <string name="reference_face_not_found">Դեմք չի գտնվել։ Փորձեք ավելի հստակ, դիմացից լուսանկար։</string>
+    <string name="reference_face_preview">Դիտել դեմքի մանրամասները</string>
+    <string name="reference_face_review">Ուշադիր համեմատեք արդյունքը։ Փոփոխությունը կարող է թույլ լինել կամ ավելացնել սխալ մանրամասներ։</string>
+    <string name="reference_face_save">Պահպանել նոր պատկեր</string>
+    <string name="reference_face_saved">Նոր պատկերը պահպանվեց Pictures/RawFlow պանակում։</string>
+    <string name="reference_face_failed">Չհաջողվեց մշակել լուսանկարը։</string>
 </resources>

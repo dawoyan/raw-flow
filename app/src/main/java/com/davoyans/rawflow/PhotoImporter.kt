@@ -122,6 +122,10 @@ class PhotoImporter(private val app: RawFlowApp) {
                             workPending = true
                         }
                         if (result != "storage") {
+                            // Camera downloads are staging copies; keep them for storage retries only.
+                            if (result in listOf("added", "small", "duplicate") && uri.authority == "${app.packageName}.imports" && uri.pathSegments.firstOrNull() == "camera-imports") {
+                                runCatching { resolver.delete(uri, null, null) }
+                            }
                             savePending(pending() - uri.toString())
                             journal.edit().putStringSet("portrait_uris", pendingPortraits() - uri.toString()).commit()
                             runCatching { resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }

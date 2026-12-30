@@ -50,14 +50,14 @@ class ImageProcessor {
             }
             DebugLog.add("export", "photo ${photo.id} decoded ${bitmap.width}x${bitmap.height} of ${photo.width}x${photo.height}")
             checkpoint(12)
-            val layers = analyzePhoto(bitmap, faceMarks(photo.edits))
+            val layers = analyzePhoto(bitmap, faceMarks(photo.edits), faceExclusions(photo.edits), (manual ?: Edits()).suppressed, manualEyeRegions(manual ?: Edits()), manualFaceRegions(manual ?: Edits()))
             checkpoint(28)
             val scene = layers.scene
             val style = Style.from(photo.style)
             // Hand-set sliders are applied exactly. Only automatic looks follow the strength setting and learning.
             val effectiveStrength = if (manual != null) 100 else
                 learning?.strength(photo.style, scene.mean.toDouble(), photo.strength) ?: photo.strength.coerceIn(0, 100)
-            val edits = manual ?: autoEdits(style, scene).scaled(effectiveStrength)
+            val edits = manual ?: autoEdits(style, scene).scaled(effectiveStrength).let { learning?.applySpecific(photo.style, scene.mean.toDouble(), it) ?: it }
             DebugLog.add("export", "style ${photo.style}, strength $effectiveStrength, ${if (manual != null) "by hand" else "automatic"}: ${edits.encode().ifEmpty { "no change" }}")
             checkpoint(30)
             if (!edits.isZero) PhotoRenderer(layers, edits, bitmap.width, bitmap.height).render(

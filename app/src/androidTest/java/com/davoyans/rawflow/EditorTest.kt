@@ -78,12 +78,45 @@ class EditorTest {
         compose.onNodeWithText("Undo").assertIsNotEnabled()
     }
 
+    @Test fun gradientCanBeDrawnAdjustedAndSaved() {
+        open(360.dp, 640.dp)
+        compose.onNodeWithText("Gradient").performScrollTo().performClick()
+        compose.onNodeWithTag("gradient-draw").performClick()
+        compose.onNodeWithTag("editor-picture").performTouchInput {
+            swipe(Offset(width * .5f, height * .25f), Offset(width * .5f, height * .75f))
+        }
+        compose.onNodeWithTag("tool-Exposure").performSemanticsAction(SemanticsActions.SetProgress) { it(-60f) }
+        compose.onNodeWithText("Save photo").performClick()
+        compose.onNodeWithText("Save a copy").performClick()
+        assertEquals(-60, requireNotNull(Edits.decode(requireNotNull(saved).second).gradient).exposure)
+    }
+
+    @Test fun drawnAreaCanBeEditedRemovedAndUndone() {
+        open(360.dp, 640.dp)
+        compose.onNodeWithText("Local areas").performScrollTo().performClick()
+        compose.onNodeWithText("Draw area").performClick()
+        compose.onNodeWithTag("editor-picture").performTouchInput {
+            swipe(Offset(width * .3f, height * .3f), Offset(width * .7f, height * .7f), 300)
+        }
+        compose.waitUntil(30_000) { compose.onAllNodesWithText("Choose area type").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Object").performClick()
+        compose.onNodeWithTag("tool-Exposure").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(50f) }
+        compose.onNodeWithText("Remove area").performScrollTo().performClick()
+        compose.onNodeWithText("Undo").performClick()
+        compose.onNodeWithText("Save photo").performClick()
+        compose.onNodeWithText("Save a copy").performClick()
+        val area = Edits.decode(requireNotNull(saved).second).areas.single()
+        assertEquals(LocalAreaKind.Object, area.kind)
+        assertEquals(50, area.exposure)
+    }
+
     @Test fun cropAndStraightenSaveWithUndo() {
         open(360.dp, 640.dp)
         compose.onNodeWithText("Crop").performScrollTo().performClick()
         compose.onNodeWithTag("crop-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(25f) }
         compose.onNodeWithTag("straighten-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(40f) }
         compose.onNodeWithText("Save photo").performClick()
+        compose.onNodeWithText("Save a copy").performClick()
         val edits = Edits.decode(requireNotNull(saved).second)
         assertEquals(25, edits.crop); assertEquals(40, edits.straighten)
         compose.onNodeWithText("Undo").assertIsEnabled()
@@ -95,10 +128,17 @@ class EditorTest {
         compose.onNodeWithText("Color").performClick()
         compose.onNodeWithTag("value-Saturation").performScrollTo().assertTextEquals("-100")
         compose.onNodeWithText("Original").performScrollTo().performClick()
+        compose.onNodeWithText("Original").assertIsSelected()
+        compose.onNodeWithText("Black and white").assertIsNotSelected()
         compose.onNodeWithTag("value-Saturation").assertTextEquals("0")
+        compose.onNodeWithText("Undo").performClick()
+        compose.onNodeWithText("Black and white").assertIsSelected()
+        compose.onNodeWithText("Redo").performClick()
+        compose.onNodeWithText("Original").assertIsSelected()
         compose.onNodeWithText("Save photo").performClick()
         compose.onNodeWithText("Save a copy").performClick()
         assertEquals(NO_EDITS, requireNotNull(saved).second)
+        assertEquals("Original", requireNotNull(saved).first)
     }
 
     @Test fun savingAsksBeforeReplacingTheOriginal() {
@@ -118,8 +158,20 @@ class EditorTest {
         compose.onNodeWithText("Save photo").performClick()
         compose.onNodeWithText("Save a copy").performClick()
         assertEquals(1, faceMarks(requireNotNull(saved).second).size)
-        assertTrue(Edits.decode(requireNotNull(saved).second)[Tool.SkinSmooth] > 0)
+        assertEquals(0, Edits.decode(requireNotNull(saved).second)[Tool.SkinSmooth])
         assertEquals(false, replaced)
+    }
+
+    @Test fun rejectedFaceIsSavedWithThePhoto() {
+        open(360.dp, 640.dp)
+        compose.onNodeWithText("Face").performClick()
+        compose.onNodeWithTag("reject-face").performScrollTo().performClick()
+        compose.onNodeWithTag("editor-picture").performTouchInput { swipe(Offset(centerX - 60, centerY - 70), Offset(centerX + 60, centerY + 70), 300) }
+        compose.waitUntil(30_000) { compose.onAllNodesWithText("Restore rejected faces").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(30_000) { compose.onAllNodes(hasText("Save photo") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Save photo").performClick()
+        compose.onNodeWithText("Save a copy").performClick()
+        assertEquals(1, faceExclusions(requireNotNull(saved).second).size)
     }
 
     @Test fun faceTabExplainsWhenThereIsNoFace() {
