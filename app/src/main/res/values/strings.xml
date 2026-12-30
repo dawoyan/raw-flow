@@ -73,11 +73,11 @@
     <string name="preparing">Preparing photos…</string>
     <string name="processing_failed">Processing failed</string>
     <string name="gemma_title">Gemma vision · Experimental</string>
-    <string name="gemma_info">Select the existing Documents/Shared/gemma-4-e2b.litertlm model. It stays shared with your other apps and requires a compatible device with ample RAM.</string>
+    <string name="gemma_info">RawFlow uses the existing Gemma model in Documents/Shared. If file access is already allowed, it can find the model automatically. A compatible device with ample RAM is required.</string>
     <string name="gemma_installed">Shared model accessible</string>
     <string name="gemma_install">Select shared Gemma</string>
     <string name="gemma_remove">Disconnect shared model</string>
-    <string name="gemma_advice">Ask the model for a style suggestion. Review it before applying.</string>
+    <string name="gemma_advice">Gemma uses a built-in photography guide to suggest a style. No model training is needed. Review the suggestion before applying it.</string>
     <string name="gemma_suggest">Suggest a style</string>
     <string name="gemma_recommendation">Suggested style: %1$s</string>
     <string name="gemma_apply">Apply suggested style</string>

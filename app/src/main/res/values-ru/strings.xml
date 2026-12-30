@@ -73,11 +73,11 @@
     <string name="preparing">Подготовка фото…</string>
     <string name="processing_failed">Ошибка обработки</string>
     <string name="gemma_title">Gemma Vision · Эксперимент</string>
-    <string name="gemma_info">Выберите общую модель Documents/Shared/gemma-4-e2b.litertlm. Она доступна другим приложениям и требует совместимое устройство с достаточной ОЗУ.</string>
+    <string name="gemma_info">RawFlow использует общую модель Gemma в Documents/Shared. Если доступ к файлам уже разрешён, приложение найдёт её автоматически. Требуется совместимое устройство с достаточной ОЗУ.</string>
     <string name="gemma_installed">Общая модель доступна</string>
     <string name="gemma_install">Выбрать общую Gemma</string>
     <string name="gemma_remove">Отключить общую модель</string>
-    <string name="gemma_advice">Получите рекомендацию стиля. Проверьте её перед применением.</string>
+    <string name="gemma_advice">Gemma использует встроенные правила фотографии для рекомендации стиля. Обучать модель не нужно. Проверьте рекомендацию перед применением.</string>
     <string name="gemma_suggest">Предложить стиль</string>
     <string name="gemma_recommendation">Рекомендация: %1$s</string>
     <string name="gemma_apply">Применить стиль</string>

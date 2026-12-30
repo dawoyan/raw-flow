@@ -31,6 +31,22 @@ import org.junit.runner.RunWith
 class PhotoViewerTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun gemmaGuideAndSuggestionActionAreAvailable() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val photo = Photo(id = 322, sha256 = "gemma-fixture", path = "missing", importedAt = 1, state = "Failed")
+        var requested = false
+        compose.setContent {
+            MaterialTheme {
+                PhotoViewer(photo, ThumbnailCache(context), Preferences(), GemmaStatus(modelInstalled = true), LocalLearning(context),
+                    onDismiss = {}, onCancel = {}, onRequeue = { _, _ -> }, onShare = {}, onOpen = {},
+                    onRemove = {}, onSuggest = { requested = true }, onGemmaCancel = {})
+            }
+        }
+        compose.onNodeWithText("Gemma uses a built-in photography guide", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Suggest a style").performScrollTo().performClick()
+        compose.runOnIdle { assertTrue(requested) }
+    }
+
     @Test fun zoomControlsWorkAndBottomActionStaysAboveNavigationArea() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val photo = Photo(id = 321, sha256 = "viewer-fixture", path = "missing", importedAt = 1,

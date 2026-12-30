@@ -73,11 +73,11 @@
     <string name="preparing">Նկարների պատրաստում…</string>
     <string name="processing_failed">Մշակման սխալ</string>
     <string name="gemma_title">Gemma Vision · Փորձնական</string>
-    <string name="gemma_info">Ընտրեք ընդհանուր Documents/Shared/gemma-4-e2b.litertlm մոդելը։ Այն հասանելի է մյուս հավելվածներին և պահանջում է բավարար հիշողությամբ սարք։</string>
+    <string name="gemma_info">RawFlow-ն օգտագործում է Documents/Shared պանակի ընդհանուր Gemma մոդելը։ Եթե ֆայլերի հասանելիությունն արդեն թույլատրված է, հավելվածն այն ինքնուրույն կգտնի։ Պահանջվում է բավարար հիշողությամբ համատեղելի սարք։</string>
     <string name="gemma_installed">Ընդհանուր մոդելը հասանելի է</string>
     <string name="gemma_install">Ընտրել ընդհանուր Gemma-ն</string>
     <string name="gemma_remove">Անջատել ընդհանուր մոդելը</string>
-    <string name="gemma_advice">Ստացեք ոճի առաջարկ։ Ստուգեք այն կիրառելուց առաջ։</string>
+    <string name="gemma_advice">Gemma-ն ոճ առաջարկելու համար օգտագործում է ներկառուցված լուսանկարչական ուղեցույցը։ Մոդելի ուսուցում պետք չէ։ Ստուգեք առաջարկը կիրառելուց առաջ։</string>
     <string name="gemma_suggest">Առաջարկել ոճ</string>
     <string name="gemma_recommendation">Առաջարկվող ոճ՝ %1$s</string>
     <string name="gemma_apply">Կիրառել ոճը</string>

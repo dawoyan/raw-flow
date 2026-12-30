@@ -1,5 +1,11 @@
 # Codex changelog
 
+## Android 0.5.18 — local Gemma guidance
+
+- Added a fixed photography guide to each local Gemma style request, covering the available styles, natural skin and optional face edits. Available scene measurements are labeled as estimates. This supplies context to the existing model; it does not train it or replace the separate local feedback feature.
+- Automatically find either supported Gemma filename in Documents/Shared when file access was already granted, while respecting an explicit disconnect. Updated the English, Armenian and Russian explanations.
+- `testDebugUnitTest`, `assembleDebug`, and all five PhotoViewer tests on the managed Android 14 emulator passed. The emulator test simulates model availability; actual model loading, inference and phone performance remain unverified.
+
 ## Final validation — Android 0.5.17
 
 - `testDebugUnitTest` and `assembleDebug` passed. The full managed Android 14 emulator suite passed with five fixture-dependent tests skipped; the private eight-photo blemish detector test passed separately with temporary fixtures.
