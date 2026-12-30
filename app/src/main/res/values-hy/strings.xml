@@ -287,4 +287,8 @@
     <string name="reference_face_save">Պահպանել նոր պատկեր</string>
     <string name="reference_face_saved">Նոր պատկերը պահպանվեց Pictures/RawFlow պանակում։</string>
     <string name="reference_face_failed">Չհաջողվեց մշակել լուսանկարը։</string>
+    <string name="white_balance">Սպիտակի բալանս</string>
+    <string name="white_balance_auto">Ավտո</string>
+    <string name="white_balance_reset">Վերակայել</string>
+    <string name="white_balance_no_face">Սպիտակի բալանսի համար հարմար դեմք չի գտնվել։</string>
 </resources>

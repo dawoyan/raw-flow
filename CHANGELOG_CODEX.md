@@ -1,5 +1,11 @@
 # Codex changelog
 
+## Unreleased — measured skin white balance
+
+- Measure central skin of the largest face and use luminance-preserving linear gains for Portrait and Portrait + Nature. Added Color-tab Auto and Reset, and scale automatic gains with strength.
+- Apply the same gains to smoothing, noise and background blur layers and the skin-color target. Existing 10-, 14- and 15-field scenes remain readable.
+- JVM unit suite passes, including gain examples and a synthetic smoothing/white-balance check. UNVERIFIED: results on real faces, the color controls on a device, and whether all lighting situations produce natural skin.
+
 ## Unreleased — Android quality upgrade (in progress)
 
 - Started Step 1 with a standalone grayscale Sobel energy and gradient-direction measurement. It makes no quality or rejection decisions and is not connected to the app.

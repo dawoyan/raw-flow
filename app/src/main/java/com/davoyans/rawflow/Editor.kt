@@ -189,6 +189,7 @@ internal fun DebugButton() {
 
 @Composable
 internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: String, edits: String, replace: Boolean) -> Unit) {
+    var balanceMessage by remember { mutableStateOf(false) }
     var failed by remember(photo.id) { mutableStateOf(false) }
     // Faces pointed out by hand, in the form they are stored.
     var marks by rememberSaveable(photo.id) { mutableStateOf(withFaceExclusions(withFaceMarks("", faceMarks(photo.edits)), faceExclusions(photo.edits))) }
@@ -416,7 +417,7 @@ internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: Str
                 }
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     LOOKS.forEach { style ->
-                        FilterChip(selected = look == style, onClick = { DebugLog.add("editor", "look ${style.name}"); checkpoint(); look = style; glide(autoEdits(style, b.layers.scene).copy(crop = edits.crop, straighten = edits.straighten, cropEdges = (goal ?: edits).cropEdges, whiteBalance = (goal ?: edits).whiteBalance, gradient = (goal ?: edits).gradient, areas = (goal ?: edits).areas, suppressed = (goal ?: edits).suppressed)) },
+                        FilterChip(selected = look == style, onClick = { DebugLog.add("editor", "look ${style.name}"); checkpoint(); look = style; val automatic = autoEdits(style, b.layers.scene); glide(automatic.copy(crop = edits.crop, straighten = edits.straighten, cropEdges = (goal ?: edits).cropEdges, whiteBalance = if (automatic.whiteBalance.isNeutral) (goal ?: edits).whiteBalance else automatic.whiteBalance, gradient = (goal ?: edits).gradient, areas = (goal ?: edits).areas, suppressed = (goal ?: edits).suppressed)) },
                             label = { Text(stringResource(styleLabel(style.name)), fontWeight = if (look == style) FontWeight.Bold else FontWeight.Normal) })
                     }
                     FilterChip(selected = look == Style.Original, onClick = { DebugLog.add("editor", "look Original"); checkpoint(); look = Style.Original; glide(Edits(areas = (goal ?: edits).areas, suppressed = (goal ?: edits).suppressed)) }, label = { Text(stringResource(R.string.reset_all), fontWeight = if (look == Style.Original) FontWeight.Bold else FontWeight.Normal) })
@@ -564,6 +565,19 @@ internal fun EditorScreen(photo: Photo, onClose: () -> Unit, onSave: (style: Str
                             }
                         } else {
                             if (group == ToolGroup.Background && b.layers.background == null) Text(stringResource(R.string.whole_picture_hint), style = MaterialTheme.typography.bodySmall)
+                            if (group == ToolGroup.Color) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(stringResource(R.string.white_balance), modifier = Modifier.weight(1f))
+                                    TextButton(onClick = {
+                                        val scene = b.layers.scene
+                                        val balance = skinBalance(scene.skinRedGreen / 10000f, scene.skinBlueGreen / 10000f)
+                                        balanceMessage = scene.skinRedGreen == 0
+                                        if (balance != null) { checkpoint(); motion?.cancel(); goal = null; edits = edits.copy(whiteBalance = balance) }
+                                    }) { Text(stringResource(R.string.white_balance_auto)) }
+                                    TextButton(onClick = { checkpoint(); motion?.cancel(); goal = null; edits = edits.copy(whiteBalance = WhiteBalance()); balanceMessage = false }) { Text(stringResource(R.string.white_balance_reset)) }
+                                }
+                                if (balanceMessage) Text(stringResource(R.string.white_balance_no_face), style = MaterialTheme.typography.bodySmall)
+                            }
                             Tool.entries.filter { it.group == group }.forEach { tool ->
                                 ToolSlider(tool, edits[tool], onStart = { DebugLog.add("editor", "moving ${tool.name} from ${edits[tool]}"); checkpoint(); motion?.cancel(); goal = null }, onChange = { edits = edits.with(tool, it) })
                             }

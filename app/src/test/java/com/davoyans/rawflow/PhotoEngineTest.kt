@@ -158,6 +158,17 @@ class PhotoEngineTest {
         assertTrue(spread(field(out).map(::luma)) > spread(field(pixels).map(::luma)) * 0.9)
     }
 
+    @Test fun smoothingDoesNotUndoWhiteBalance() {
+        val wb = WhiteBalance(1.04f, .99f, .87f)
+        val plain = render(Edits(whiteBalance = wb))
+        val smoothed = render(Edits.of(Tool.SkinSmooth to 100, Tool.SkinTone to 100).copy(whiteBalance = wb))
+        for (shift in listOf(16, 8, 0)) {
+            val before = cheek(plain).map { (it ushr shift and 255).toDouble() }.average()
+            val after = cheek(smoothed).map { (it ushr shift and 255).toDouble() }.average()
+            assertEquals(before, after, 3.0)
+        }
+    }
+
     @Test fun backgroundVibranceLeavesFaceNatural() {
         val out = render(Edits.of(Tool.BackVibrance to 80))
         assertTrue(field(out).map(::chroma).average() > field(pixels).map(::chroma).average() * 1.25)

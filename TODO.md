@@ -39,7 +39,7 @@ This branch has 4 commits that the other lacks, and the other has 23 that this o
   - [ ] A gray point also sets Warmth and Tint to 0; otherwise that point would not stay gray.
   - [ ] **Reset** goes back to the camera's white balance.
   - [ ] Test photos: the 15 black-and-white cat photos used on the Mac (7685-7699). In a simulation, 14 lost their blue tint. The toy photos (7682-7684) must not change.
-- [ ] **Skin color cast correction.** Even skin tone pulls skin to its own average, so a blue face stays blue. The white balance Auto above uses the same measurement. Mac: `Imaging/SkinTone.swift`
+- [ ] **Skin color cast correction (partly).** A measured blue-cast correction and Color-tab Auto/Reset now exist; results on real portraits and device UI are UNVERIFIED. General Auto and gray-point work above remain. Mac: `Imaging/SkinTone.swift`
 - [ ] **NEW: Skin warmth**, a slider that makes only the faces warmer or cooler. Android already has Face light. Mac: `skinWarmth` in `Imaging/Imaging.swift`
 - [ ] **Teeth whitening**, found automatically, compared with the person's own skin color, and skipped when a hand covers the mouth. Mac: `Imaging/TeethWhitening.swift`, `Analysis/AutoEnhance.swift`
 - [ ] **Measured eye brightness (partly).** Android always adds a fixed amount. Mac measures the eye whites first, so bright eyes do not glow. Mac: `Imaging/EyeBrightness.swift` *(builds, but not checked on photos yet)*

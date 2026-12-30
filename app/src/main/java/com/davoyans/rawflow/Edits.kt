@@ -3,6 +3,7 @@ package com.davoyans.rawflow
 import kotlin.math.ceil
 import kotlin.math.log2
 import kotlin.math.roundToInt
+import kotlin.math.pow
 
 enum class Style { Natural, Bright, Vivid, Portrait, Mono, Original, Auto, PortraitNature, Nature, Animal;
     companion object {
@@ -119,7 +120,11 @@ data class Edits(val values: Map<Tool, Int> = emptyMap(), val crop: Int = 0, val
         val bounded = value.coerceIn(tool.min, 100)
         return copy(values = if (bounded == 0) values - tool else values + (tool to bounded))
     }
-    fun scaled(percent: Int): Edits = copy(values = values.mapValues { (it.value * percent.coerceIn(0, 100) / 100.0).roundToInt() }.filterValues { it != 0 })
+    fun scaled(percent: Int): Edits {
+        val strength = percent.coerceIn(0, 100) / 100f
+        return copy(values = values.mapValues { (it.value * strength).roundToInt() }.filterValues { it != 0 },
+            whiteBalance = WhiteBalance(whiteBalance.red.pow(strength), whiteBalance.green.pow(strength), whiteBalance.blue.pow(strength)))
+    }
     fun encode(): String = (Tool.entries.filter { it in values }.map { "${it.name}=${values[it]}" } +
         listOfNotNull(if (crop != 0) "Crop=$crop" else null, if (straighten != 0) "Straighten=$straighten" else null,
             if (cropEdges != CropEdges()) "CropEdges=${cropEdges.left},${cropEdges.top},${cropEdges.right},${cropEdges.bottom}" else null,
@@ -190,17 +195,18 @@ data class SceneInfo(
     val backgroundShare: Int = 100, val natureShare: Int = 0, val clipped: Int = 0, val faceShare: Int = 0, val crushed: Int = 0,
     val animals: Int = 0, val animalFaces: Int = 0, val animalKind: Int = 0, val animalLuma: Int = 0,
     /** Brightness of the haze over the faces. */
-    val faceVeil: Int = 0
+    val faceVeil: Int = 0,
+    val skinRedGreen: Int = 0, val skinBlueGreen: Int = 0
 ) {
     fun encode() = listOf(faces, faceLuma, mean, low, high, backgroundShare, natureShare, clipped, faceShare, crushed,
-        animals, animalFaces, animalKind, animalLuma, faceVeil).joinToString(",")
+        animals, animalFaces, animalKind, animalLuma, faceVeil, skinRedGreen, skinBlueGreen).joinToString(",")
     companion object {
         fun decode(text: String): SceneInfo? {
             val v = text.split(",").mapNotNull { it.toIntOrNull() }
             // Photos processed before 0.4.0 have no animal values.
-            if (v.size != 10 && v.size != 14 && v.size != 15) return null
+            if (v.size != 10 && v.size != 14 && v.size != 15 && v.size != 17) return null
             val old = SceneInfo(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9])
-            return if (v.size == 10) old else old.copy(animals = v[10], animalFaces = v[11], animalKind = v[12], animalLuma = v[13], faceVeil = v.getOrElse(14) { 0 })
+            return if (v.size == 10) old else old.copy(animals = v[10], animalFaces = v[11], animalKind = v[12], animalLuma = v[13], faceVeil = v.getOrElse(14) { 0 }, skinRedGreen = v.getOrElse(15) { 0 }, skinBlueGreen = v.getOrElse(16) { 0 })
         }
     }
 }
@@ -237,16 +243,18 @@ fun autoEdits(requested: Style, scene: SceneInfo): Edits {
     fun Edits.animal() = if (scene.animals == 0) this else
         with(Tool.AnimalFur, 45).with(Tool.AnimalLight, animalLight).with(Tool.AnimalColor, 25).with(Tool.AnimalEyes, if (scene.animalFaces > 0) 45 else 0)
     fun Edits.nature() = with(Tool.BackVibrance, 55).with(Tool.BackSaturation, 12).with(Tool.BackClarity, 35).with(Tool.BackSharpness, 50)
-    return when (style) {
+    val balance = if (style == Style.Portrait || style == Style.PortraitNature) skinBalance(scene.skinRedGreen / 10000f, scene.skinBlueGreen / 10000f) else null
+    val result = when (style) {
         Style.PortraitNature -> base.face().animal().nature()
         Style.Animal -> base.with(Tool.Contrast, contrast / 2).animal().nature()
-        Style.Portrait -> base.with(Tool.Contrast, contrast / 2).with(Tool.Warmth, 6).with(Tool.Vibrance, 8).face().animal().with(Tool.BackBlur, 30)
+        Style.Portrait -> base.with(Tool.Contrast, contrast / 2).with(Tool.Warmth, if (balance == null) 6 else 0).with(Tool.Vibrance, 8).face().animal().with(Tool.BackBlur, 30)
         Style.Nature -> base.animal().nature().with(Tool.Contrast, contrast + 8)
         Style.Bright -> base.with(Tool.Vibrance, 18).with(Tool.Sharpness, 20)
         Style.Vivid -> base.with(Tool.Vibrance, 45).with(Tool.Saturation, 15).with(Tool.Contrast, contrast + 14).with(Tool.Clarity, 18).with(Tool.Sharpness, 25)
         Style.Mono -> base.with(Tool.Saturation, -100).with(Tool.Contrast, contrast + 18).with(Tool.Clarity, 20)
         else -> base.with(Tool.Vibrance, 8).with(Tool.Sharpness, 12)
     }
+    return if (balance == null) result else result.copy(whiteBalance = balance)
 }
 
 /** What was done to an exported photo, for showing it to the user and for reopening the editor. */

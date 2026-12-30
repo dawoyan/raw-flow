@@ -289,4 +289,8 @@
     <string name="reference_face_save">Сохранить новое изображение</string>
     <string name="reference_face_saved">Новое изображение сохранено в Pictures/RawFlow.</string>
     <string name="reference_face_failed">Не удалось обработать фото.</string>
+    <string name="white_balance">Баланс белого</string>
+    <string name="white_balance_auto">Авто</string>
+    <string name="white_balance_reset">Сбросить</string>
+    <string name="white_balance_no_face">Не найдено подходящее лицо для баланса белого.</string>
 </resources>

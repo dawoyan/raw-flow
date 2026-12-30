@@ -287,4 +287,8 @@
     <string name="reference_face_save">Save a new image</string>
     <string name="reference_face_saved">Saved a new image in Pictures/RawFlow.</string>
     <string name="reference_face_failed">Could not process this photo.</string>
+    <string name="white_balance">White balance</string>
+    <string name="white_balance_auto">Auto</string>
+    <string name="white_balance_reset">Reset</string>
+    <string name="white_balance_no_face">No usable face found for white balance.</string>
 </resources>

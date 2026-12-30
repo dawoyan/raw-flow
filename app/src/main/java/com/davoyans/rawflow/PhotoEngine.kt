@@ -187,6 +187,7 @@ class PhotoLayers(private val pixels: IntArray, val w: Int, val h: Int, faces: L
     internal val blurNear by lazy { spread(max(1, max(w, h) / 170)) }
     internal val blurFar by lazy { spread(max(2, max(w, h) / 55)) }
     internal val skinCb: Float; internal val skinCr: Float
+    internal var skinColor: FloatArray? = null
     val scene: SceneInfo
 
     init {
@@ -221,6 +222,7 @@ class PhotoLayers(private val pixels: IntArray, val w: Int, val h: Int, faces: L
             fun cb(i: Int) = (b[i] - luma[i]) / (luma[i] + 0.08f)
             fun cr(i: Int) = (r[i] - luma[i]) / (luma[i] + 0.08f)
             cbMean = median(samples.map(::cb)); crMean = median(samples.map(::cr))
+            if (samples.isNotEmpty()) skinColor = floatArrayOf(median(samples.map { r[it] }), median(samples.map { g[it] }), median(samples.map { b[it] }))
             samples.forEach { faceSum += luma[it] }; sampled = samples.size
             for (i in 0 until size) if (inside[i] > 0f) facePixels++
             val raw = FloatArray(size) { i ->
@@ -326,11 +328,13 @@ class PhotoLayers(private val pixels: IntArray, val w: Int, val h: Int, faces: L
             if (coloured && weight[i] > 0.5f && (g[i] >= hi - 0.03f && g[i] > b[i] || b[i] == hi && g[i] >= r[i])) nature++
         }
         val stats = analyzeHistogram(histogram)
+        val ratios = measureSkin(pixels, w, h, faces)
         scene = SceneInfo(faces.size, if (sampled > 0) (faceSum / sampled * 255).roundToInt() else 0, stats.mean.roundToInt(), stats.low, stats.high,
             (back * 100 / size).roundToInt(), (nature * 100L / size).toInt(), (stats.clippedHighlights * 100).roundToInt(), (facePixels * 100L / size).toInt(),
             (stats.clippedShadows * 100).roundToInt(),
             animals.size, animals.count { it.head != null }, animals.firstOrNull()?.kind?.ordinal ?: 0, animalLuma,
-            (enc(0.2126f * veil[0] + 0.7152f * veil[1] + 0.0722f * veil[2]) * 255).roundToInt())
+            (enc(0.2126f * veil[0] + 0.7152f * veil[1] + 0.0722f * veil[2]) * 255).roundToInt(),
+            ((ratios?.first ?: 0f) * 10000).roundToInt(), ((ratios?.second ?: 0f) * 10000).roundToInt())
     }
 
     private fun channel(i: Int, shift: Int) = (pixels[i] ushr shift and 255) / 255f
@@ -383,6 +387,12 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
     private val usesGain = areas.any { it.density != 0 && (it.exposure != 0 || it.highlights != 0 || it.shadows != 0 || it.warmth != 0 || it.tint != 0 || it.dehaze != 0) } || gradient?.exposure != null && gradient.exposure != 0 || exposure != 0f || highlights != 0f || shadows != 0f || warmth != 0f || tint != 0f || vignette != 0f ||
         faceLight != 0f || eyePower != 0f || backLight != 0f || animalLight != 0f || animalEyes != 0f || haze != 0f
     private val whiteBalance = edits.whiteBalance
+    private fun balanced(c: Float, gain: Float) = if (whiteBalance.isNeutral) c else toGamma(toLinear(c) * gain)
+    private val skinTargets = layers.skinColor?.let { color ->
+        val r = balanced(color[0], whiteBalance.red); val g = balanced(color[1], whiteBalance.green); val b = balanced(color[2], whiteBalance.blue)
+        val l = .2126f * r + .7152f * g + .0722f * b
+        ((r - l) / (l + .08f)) to ((b - l) / (l + .08f))
+    } ?: (layers.skinCr to layers.skinCb)
     private val identity = edits.isZero
     // Skin evened or cleared around blue-tinted eyes would make them look blue, so they are corrected together.
     private val untint = if (layers.socketBlue > 0f) min(1f, skinTone * 2.5f + haze * 1.5f + faceLight.coerceAtLeast(0f)) * min(1f, layers.socketBlue / 0.08f) else 0f
@@ -501,16 +511,16 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
             if (noise > 0f) {
                 val limit = noise * 0.09f
                 fun calm(c: Float, s: Float): Float { val d = c - s; return s + d * step(0f, limit, abs(d)) }
-                r = calm(r, at(layers.smooth[0], x)); g = calm(g, at(layers.smooth[1], x)); b = calm(b, at(layers.smooth[2], x))
+                r = calm(r, balanced(at(layers.smooth[0], x), whiteBalance.red)); g = calm(g, balanced(at(layers.smooth[1], x), whiteBalance.green)); b = calm(b, balanced(at(layers.smooth[2], x), whiteBalance.blue))
             }
             if (skinSmooth > 0f && skin > 0.004f && layers.skinSmooth != null) {
                 // Keep part of the pores so skin looks soft, not plastic.
                 val k = skin * skinSmooth * 0.86f
-                r += (at(layers.skinSmooth[0], x) - r) * k; g += (at(layers.skinSmooth[1], x) - g) * k; b += (at(layers.skinSmooth[2], x) - b) * k
+                r += (balanced(at(layers.skinSmooth[0], x), whiteBalance.red) - r) * k; g += (balanced(at(layers.skinSmooth[1], x), whiteBalance.green) - g) * k; b += (balanced(at(layers.skinSmooth[2], x), whiteBalance.blue) - b) * k
             }
             if (backBlur > 0f && back > 0.004f) {
                 val near = min(1f, backBlur * 2.5f) * back; val far = max(0f, backBlur - 0.35f) / 0.65f
-                fun soft(i: Int): Float { val n = at(layers.blurNear[i], x); return n + (at(layers.blurFar[i], x) - n) * far }
+                fun soft(i: Int): Float { val gain = when (i) { 0 -> whiteBalance.red; 1 -> whiteBalance.green; else -> whiteBalance.blue }; val n = balanced(at(layers.blurNear[i], x), gain); return n + (balanced(at(layers.blurFar[i], x), gain) - n) * far }
                 r += (soft(0) - r) * near; g += (soft(1) - g) * near; b += (soft(2) - b) * near
             }
 
@@ -589,7 +599,7 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
                 // Pull blotches and colour casts towards this person's own average skin colour.
                 val k = skin * skinTone * 0.75f
                 val ideal = (l + 0.08f) * (1f + saturation)
-                val tr = layers.skinCr * ideal; val tb = layers.skinCb * ideal
+                val tr = skinTargets.first * ideal; val tb = skinTargets.second * ideal
                 dr += (tr - dr) * k; db += (tb - db) * k
                 dg += (-(0.2126f * tr + 0.0722f * tb) / 0.7152f - dg) * k
             }
@@ -598,7 +608,7 @@ class PhotoRenderer(private val layers: PhotoLayers, edits: Edits, private val w
                 // Blue lids and brows take on this person's own skin tone, the eye itself a weaker one.
                 val k = socket * step(-0.04f, 0.06f, db / (l + 0.08f)) * 0.85f
                 val own = (0.95f - 0.4f * (layers.eyes?.let { at(it, x) } ?: 0f)) * (l + 0.08f)
-                val tr = layers.skinCr * own; val tb = min(0f, layers.skinCb) * own
+                val tr = skinTargets.first * own; val tb = min(0f, skinTargets.second) * own
                 dr += (tr - dr) * k; db += (tb - db) * k; dg = -(0.2126f * dr + 0.0722f * db) / 0.7152f
             }
             if (eye > 0f) {
